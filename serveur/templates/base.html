@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bot Afree · Admin</title>
+  <style>
+    :root { --fond:#f5f6f8; --carte:#fff; --texte:#1d2430; --doux:#6b7280;
+            --bord:#e3e6eb; --accent:#e8710a; --ok:#15803d; --alerte:#b45309;
+            --erreur:#b91c1c; --gris:#6b7280; }
+    * { box-sizing:border-box; }
+    body { margin:0; font:15px/1.45 system-ui, sans-serif; background:var(--fond);
+           color:var(--texte); }
+    header { background:var(--carte); border-bottom:1px solid var(--bord);
+             padding:12px 16px; display:flex; justify-content:space-between;
+             align-items:center; }
+    header h1 { font-size:17px; margin:0; }
+    main { max-width:1100px; margin:0 auto; padding:16px; }
+    .carte { background:var(--carte); border:1px solid var(--bord);
+             border-radius:10px; padding:16px; margin-bottom:16px; }
+    h2 { font-size:15px; margin:0 0 12px; }
+    input { font:inherit; padding:8px 10px; border:1px solid var(--bord);
+            border-radius:6px; min-width:0; }
+    button { font:inherit; padding:8px 12px; border:1px solid var(--bord);
+             border-radius:6px; background:var(--carte); cursor:pointer; }
+    button.principal { background:var(--accent); border-color:var(--accent);
+                       color:#fff; }
+    button.danger { color:var(--erreur); }
+    form.ligne { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+    form.inline { display:inline-flex; gap:4px; align-items:center; margin:2px 0; }
+    .msg { padding:10px 12px; border-radius:6px; margin-bottom:12px; }
+    .msg.ok { background:#dcfce7; color:var(--ok); }
+    .msg.erreur { background:#fee2e2; color:var(--erreur); }
+    .token { background:#fff7ed; border:1px solid #fdba74; }
+    .token code { display:block; font-size:16px; padding:10px; margin:8px 0;
+                  background:#fff; border:1px dashed #fdba74; border-radius:6px;
+                  word-break:break-all; user-select:all; }
+    .stats { display:flex; flex-wrap:wrap; gap:8px; }
+    .stats span { padding:4px 10px; border-radius:999px; background:var(--carte);
+                  border:1px solid var(--bord); font-size:13px; }
+    table { width:100%; border-collapse:collapse; }
+    th, td { text-align:left; padding:10px 8px; border-bottom:1px solid var(--bord);
+             vertical-align:top; }
+    th { font-size:12px; text-transform:uppercase; color:var(--doux); }
+    .badge { font-size:12px; padding:2px 8px; border-radius:999px; white-space:nowrap; }
+    .badge.actif { background:#dcfce7; color:var(--ok); }
+    .badge.bientot { background:#fef3c7; color:var(--alerte); }
+    .badge.expire { background:#fee2e2; color:var(--erreur); }
+    .badge.suspendu { background:#e5e7eb; color:var(--gris); }
+    .doux { color:var(--doux); font-size:13px; }
+    input.jours { width:64px; }
+    @media (max-width:760px) {
+      thead { display:none; }
+      tr { display:block; border-bottom:1px solid var(--bord); padding:8px 0; }
+      td { display:block; border:0; padding:3px 0; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Bot Afree · Abonnés</h1>
+    {% if session.admin %}
+    <form method="post" action="{{ url_for('logout') }}">
+      <button>Déconnexion</button>
+    </form>
+    {% endif %}
+  </header>
+  <main>
+    {% for categorie, message in get_flashed_messages(with_categories=true) %}
+      <div class="msg {{ categorie }}">{{ message }}</div>
+    {% endfor %}
+    {% block contenu %}{% endblock %}
+  </main>
+</body>
+</html>

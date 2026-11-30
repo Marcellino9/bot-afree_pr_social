@@ -1,308 +1,247 @@
+"""Bot Afree : fait défiler le fil et like les publications non likées via ADB."""
 
+import os
+import re
 import subprocess
+import sys
 import time
 from io import BytesIO
-from PIL import ImageOps, ImageEnhance, Image
-import pytesseract
 
-pytesseract.pytesseract.tesseract_cmd = (
-    r"C:\Program Files\Tesseract-OCR\tesseract.exe"
-)
+from PIL import Image
 
-from config import *
-TELEPHONE_WIFI = "adb-320146647528-b8Jcj2._adb-tls-connect._tcp."
+import config
+import licence
 
-
-def adb(*args, device_id=TELEPHONE_WIFI, text=False):
-    return subprocess.run(
-        [ADB_PATH, "-s", device_id, *args],
-        capture_output=True,
-        text=text,
-        check=True
-    )
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+EST_TERMUX = "TERMUX_VERSION" in os.environ
 
 
+class Telephone:
+    """Pilote un téléphone Android via ADB, avec des coordonnées en %."""
+
+    def __init__(self, device_id):
+        self.device_id = device_id
+        # La résolution ne change pas : on la lit une seule fois.
+        self.largeur, self.hauteur = self._lire_resolution()
+
+    def adb(self, *args, text=False):
+        return subprocess.run(
+            [config.ADB_PATH, "-s", self.device_id, *args],
+            capture_output=True,
+            text=text,
+            check=True,
+        )
+
+    def _lire_resolution(self):
+        sortie = self.adb("shell", "wm", "size", text=True).stdout
+        for ligne in sortie.splitlines():
+            if "x" in ligne:
+                largeur, hauteur = ligne.split(":")[-1].strip().split("x")
+                return int(largeur), int(hauteur)
+        raise RuntimeError("Impossible de lire la résolution.")
+
+    def _en_pixels(self, x_pct, y_pct):
+        """Convertit des % en pixels, bornés à l'écran."""
+        x = round(self.largeur * x_pct / 100)
+        y = round(self.hauteur * y_pct / 100)
+        return (
+            max(0, min(x, self.largeur - 1)),
+            max(0, min(y, self.hauteur - 1)),
+        )
+
+    def cliquer(self, x_pct, y_pct):
+        x, y = self._en_pixels(x_pct, y_pct)
+        print(f"Clic à X={x}, Y={y}")
+        self.adb("shell", "input", "tap", str(x), str(y))
+
+    def scroller(self, x_pct=50, debut_y_pct=80, fin_y_pct=30, duree_ms=600):
+        """Fait défiler le fil vers la publication suivante."""
+        x, y1 = self._en_pixels(x_pct, debut_y_pct)
+        _, y2 = self._en_pixels(x_pct, fin_y_pct)
+        print(f"Scroll : ({x}, {y1}) → ({x}, {y2})")
+        self.adb("shell", "input", "swipe",
+                 str(x), str(y1), str(x), str(y2), str(duree_ms))
+
+    def capture(self):
+        """Retourne une capture de l'écran (image PIL)."""
+        donnees = self.adb("exec-out", "screencap", "-p").stdout
+        if not donnees.startswith(PNG_SIGNATURE):
+            raise RuntimeError(
+                f"ADB n'a pas renvoyé une image PNG valide "
+                f"({len(donnees)} octets reçus)."
+            )
+        return Image.open(BytesIO(donnees)).convert("RGB")
+
+    def app_au_premier_plan(self):
+        """Retourne le paquet de l'appli affichée (ou None)."""
+        sortie = self.adb("shell", "dumpsys", "window", text=True).stdout
+        m = re.search(r"mCurrentFocus=Window\{\S+ u\d+ ([\w.]+)/", sortie)
+        if not m:  # format des Android plus récents
+            sortie = self.adb("shell", "dumpsys", "activity", "activities",
+                              text=True).stdout
+            m = re.search(
+                r"ResumedActivity[:=]\s*ActivityRecord\{\S+ u\d+ ([\w.]+)/",
+                sortie)
+        return m.group(1) if m else None
+
+    def chercher_package(self, mot):
+        """Retourne le seul paquet installé contenant `mot` (ou None)."""
+        sortie = self.adb("shell", "pm", "list", "packages", text=True).stdout
+        trouves = [ligne.split(":", 1)[1].strip()
+                   for ligne in sortie.splitlines()
+                   if ligne.startswith("package:") and mot in ligne.lower()]
+        return trouves[0] if len(trouves) == 1 else None
 
 
-def get_screen_size(device_id=TELEPHONE_WIFI):
-    """Récupère la résolution du téléphone sélectionné."""
-
-    output = adb(
-        "shell", "wm", "size",
-        device_id=device_id,
-        text=True
-    ).stdout
-
-    for line in output.splitlines():
-        if "x" in line:
-            width, height = line.split(":")[-1].strip().split("x")
-            return int(width), int(height)
-
-    raise RuntimeError("Impossible de lire la résolution.")
+def appareils_connectes():
+    """Liste les identifiants ADB des téléphones connectés et autorisés."""
+    sortie = subprocess.run([config.ADB_PATH, "devices"], capture_output=True,
+                            text=True, check=True).stdout
+    return [ligne.split("\t")[0] for ligne in sortie.splitlines()[1:]
+            if ligne.endswith("\tdevice")]
 
 
+def choisir_telephone(argument=None):
+    """Retourne (id ADB, options) à partir d'un nom de config.TELEPHONES,
+    d'un identifiant ADB, ou du seul téléphone connecté si aucun argument."""
+    if argument is None:
+        connectes = appareils_connectes()
+        if len(connectes) != 1:
+            print("Téléphones connectés :", ", ".join(connectes) or "aucun")
+            raise SystemExit(
+                "Précise le téléphone : python main.py <nom|id>\n"
+                f"Noms connus : {', '.join(config.TELEPHONES)}")
+        argument = connectes[0]
 
-def click_percent(x_percent, y_percent):
-    """Clique sur l'écran avec des coordonnées en pourcentage."""
+    for nom, profil in config.TELEPHONES.items():
+        if argument in (nom, profil["id"]):
+            options = {k: v for k, v in profil.items() if k != "id"}
+            return profil["id"], options
 
-    width, height = get_screen_size()
-
-    x = round(width * x_percent / 100)
-    y = round(height * y_percent / 100)
-
-    # Sécurité : éviter les clics hors de l'écran
-    x = max(0, min(x, width - 1))
-    y = max(0, min(y, height - 1))
-
-    print(f"Clic à X={x}, Y={y}")
-
-    adb(
-        "shell",
-        "input",
-        "tap",
-        str(x),
-        str(y)
-    )
-
-def swipe_left_to_right(y_percent, duration=500, start_x_percent=START_x_PERSENT, end_x_percent=END_x_PERSENT):
-    width, height = get_screen_size()
-
-    x1 = round(width * start_x_percent / 100)
-    x2 = round(width * end_x_percent / 100)
-    y = round(height * y_percent / 100)
-
-    x1 = max(0, min(x1, width - 1))
-    x2 = max(0, min(x2, width - 1))
-    y = max(0, min(y, height - 1))
-
-    print(f"Glissement horizontal : ({x1}, {y}) → ({x2}, {y})")
-    adb("shell", "input", "swipe",
-        str(x1), str(y), str(x2), str(y), str(duration))
-
-def click_text_suivre():
-    # 1. Capture l'écran du téléphone via ADB
-    result = subprocess.run(
-        [ADB_PATH, "exec-out", "screencap", "-p"],
-        capture_output=True,
-        check=True
-    )
-
-    # 2. Ouvre la capture comme image
-    image = Image.open(BytesIO(result.stdout)).convert("RGB")
-    image.save("debug_capture.png")
-    image_width, image_height = image.size
-
-    # 3. Recherche le texte avec Tesseract
-    data = pytesseract.image_to_data(
-        image,
-        lang="fra",
-        config="--psm 11",
-        output_type=pytesseract.Output.DICT
-    )
+    # Téléphone inconnu : réglages par défaut
+    return argument, {"relancer_apres": config.MAX_DEJA_LIKEES}
 
 
-    # 4. Repère le mot « suivre »
-    for i, word in enumerate(data["text"]):
-        word = word.strip().casefold()
-        print(f"Mot détecté : '{word}' (confiance {data['conf'][i]})")
-        if word == "message":
-            try:
-                confidence = float(data["conf"][i])
-            except (ValueError, TypeError):
-                confidence = -1
-
-            if confidence < 40:
-                continue
-
-            x = int(data["left"][i])
-            y = int(data["top"][i])
-            w = int(data["width"][i])
-            h = int(data["height"][i])
-
-            # Centre de la zone où le mot a été détecté
-            centre_x = x + w // 2
-            centre_y = y + h // 2
-
-            # Convertit les coordonnées de l'image
-            # vers la résolution utilisée par ADB
-            screen_width, screen_height = get_screen_size()
-
-            tap_x = round(centre_x * screen_width / image_width)
-            tap_y = round(centre_y * screen_height / image_height)
-
-            adb("shell", "input", "tap", str(tap_x -360), str(tap_y))
-            print( f"« suivre » détecté (confiance {confidence:.0f} %). " f"Clic en X={tap_x}, Y={tap_y}")
-
-    print("Le mot « suivre » n'a pas été détecté.")
-
-def detecter_like(
-    x_percent=92.7,
-    y_percent=48.7,
-    rayon=2.5,
-    seuil=20
-):
-    # Capture de l'écran
-    result = adb("exec-out", "screencap", "-p")
-
-    image = Image.open(BytesIO(result.stdout)).convert("RGB")
-
+def detecter_like(image, x_pct=config.LIKE_X, y_pct=config.LIKE_Y,
+                  rayon=2.5, seuil=20, debug_path=None):
+    """Retourne True si le cœur est orange (publication déjà likée)."""
     largeur, hauteur = image.size
-
-    # Position du centre du cercle
-    centre_x = round(largeur * x_percent / 100)
-    centre_y = round(hauteur * y_percent / 100)
-
-    # Dimensions de la zone à analyser
+    centre_x = round(largeur * x_pct / 100)
+    centre_y = round(hauteur * y_pct / 100)
     rayon_x = round(largeur * rayon / 100)
     rayon_y = round(hauteur * rayon / 100)
 
-    zone = image.crop((
-        centre_x - rayon_x,
-        centre_y - rayon_y,
-        centre_x + rayon_x,
-        centre_y + rayon_y
-    ))
+    zone = image.crop((centre_x - rayon_x, centre_y - rayon_y,
+                       centre_x + rayon_x, centre_y + rayon_y))
+    if debug_path:
+        zone.save(debug_path)
 
-    # Analyse des couleurs
-    pixels = zone.convert("HSV").getdata()
-
-    total = len(pixels)
-    pixels_orange = 0
-
-    for h, s, v in pixels:
-        if 5 <= h <= 45 and s >= 100 and v >= 80:
-            pixels_orange += 1
-
-    pourcentage = pixels_orange / total * 100
+    # Teinte PIL sur 0-255 : 5-45 ≈ orange / jaune
+    hsv = zone.convert("HSV").tobytes()  # octets H, S, V à la suite
+    orange = sum(1 for i in range(0, len(hsv), 3)
+                 if 5 <= hsv[i] <= 45 and hsv[i + 1] >= 100
+                 and hsv[i + 2] >= 80)
+    pourcentage = orange / (len(hsv) // 3) * 100
 
     print(f"Pourcentage orange : {pourcentage:.2f}%")
+    return pourcentage >= seuil
 
-    if pourcentage >= seuil:
-        print("❤️ Publication déjà likée")
-        return True
 
-    else:
-        print("♡ Publication non likée")
-        return False
+def ouvrir_afree(tel, package):
+    """Ouvre Afree (ou la ramène au premier plan) via ADB."""
+    tel.adb("shell", "monkey", "-p", package,
+            "-c", "android.intent.category.LAUNCHER", "1")
+    time.sleep(5)
 
-def clique_tache():
-    # """cliquer sur une tâches"""
 
-    # print("clique sur une tâche...")
-    # click_percent(PREMIER_TACHE_X, PREMIER_TACHE_Y)
-    # time.sleep(3)
+def relancer_afree(tel, package):
+    """Ferme puis rouvre Afree via ADB.
 
-    # print("clique sur commencer tâche...")
-    # click_percent(COMENCER_TACHES_X, COMENCER_TACHES_Y)
-    # time.sleep(3)
+    Indépendant de la barre de navigation (3 boutons ou gestes) et du
+    fabricant : aucun clic sur l'interface du système.
+    """
+    print(f"Relance de {package}...")
+    tel.adb("shell", "am", "force-stop", package)
+    time.sleep(2)
+    ouvrir_afree(tel, package)
 
-    # print("naviguer sur le lien de la tâche...")
-    # click_percent(LIEN_X, LIEN_Y)
-    # time.sleep(5)
 
-    # # clique sur suivre : 
-    # print("clique sur suivre...")
-    # click_text_suivre() 
-    # time.sleep(3)
-    # #scroll puis clique pour changer d'interface 
- 
-    # swipe_left_to_right(y_percent=99)
-    # time.sleep(3)
+def lancer(device_id, relancer_apres=None, debug_coeur=False,
+           like=(config.LIKE_X, config.LIKE_Y)):
+    """Boucle principale : scroll, détection du like, clic si besoin.
 
-    # #  # clique sur vérifier mon abonnement : 
-    # print("clique sur vérifier mon abonnement...")
-    # click_percent(VERIFIER_ABONNEMENT_X, VERIFIER_ABONNEMENT_Y)        
-    # time.sleep(3)
+    relancer_apres : nombre de publications déjà likées d'affilée avant de
+                     relancer Afree (None = jamais).
+    debug_coeur    : sauvegarde la zone du cœur dans debug_coeur.png.
+    like           : position (x %, y %) du bouton cœur.
+    """
+    like_x, like_y = like
+    abonnement = licence.Licence.demarrer()
+    tel = Telephone(device_id)
+    print(f"Téléphone {device_id} : {tel.largeur}x{tel.hauteur}")
 
-    # #clique sur tâche suivant 
+    # Afree : config, sinon recherche dans les applis installées
+    package = config.PACKAGE_AFREE or tel.chercher_package("afree")
 
-    # click_percent(TACHE_SUIVANTE_X, TACHES_SUIVANTE_Y)        
-    # time.sleep(3)
-    # while(True) :
-    #     print("clique sur commencer tâche...")
-    #     click_percent(COMENCER_TACHES_X, COMENCER_TACHES_Y)
-    #     time.sleep(3)
-        
-    #     print("naviguer sur le lien de la tâche...")
-    #     click_percent(LIEN_X, LIEN_Y)
-    #     time.sleep(6)
-        
-    #     # clique sur suivre : 
-    #     print("clique sur suivre...")
-    #     click_text_suivre()   
-    #     time.sleep(3)
-    #     #scroll puis clique pour changer d'interface 
-         
-    #     swipe_left_to_right(y_percent=99)
-    #     time.sleep(3)
-        
-    #     #  # clique sur vérifier mon abonnement : 
-    #     print("clique sur vérifier mon abonnement...")
-    #     click_percent(VERIFIER_ABONNEMENT_X, VERIFIER_ABONNEMENT_Y)        
-    #     time.sleep(6)
-        
-    #     #clique sur tâche suivant 
-    #     print("clique sur tache suivante...")
-    #     click_percent(TACHE_SUIVANTE_X, TACHES_SUIVANTE_Y)        
-    #     time.sleep(3)
-    i = 0
-    y = 0
-    while(True) :
-        scroll_up()
-        time.sleep(1)
-        if detecter_like():
-            print("Publication déjà likée, passage à la suivante...")
-            i += 1
-            print(f"Nombre de publications déjà likées = {i}")
-            if i == 30:
-                click_percent(afree_quite_x, afree_quite_y)
-                time.sleep(3)
-                click_percent(afree_quite_all_x, afree_quite_all_y)
-                i = 0
-                time.sleep(2)
-                click_percent(afree_apk_x, afree_apk_y)
-                time.sleep(3)
-                
-            continue
+    if EST_TERMUX:
+        # Termux est à l'écran : il faut amener Afree devant
+        if package:
+            print(f"Ouverture d'Afree ({package})...")
+            ouvrir_afree(tel, package)
         else:
-            # clique sur like
-            click_percent(afree_x, afree_y)       
-            y += 1
-            print(f"Nombre de like = {y}")
-            time.sleep(1)
-    
-    
-    
+            print(f"Ouvre Afree : démarrage dans {config.DELAI_TERMUX} s...")
+            time.sleep(config.DELAI_TERMUX)
 
-    print("Action terminée.")
-def scroll_up(
-    x_percent=50,
-    start_y_percent=80,
-    end_y_percent=30,
-    duration=600
-):
-    # Récupérer la résolution du téléphone
-    width, height = get_screen_size()
+    if relancer_apres:
+        if not package:
+            package = tel.app_au_premier_plan()
+            if package == "com.termux":  # Afree n'a pas été ouverte à temps
+                package = None
+        if package:
+            print(f"Appli relancée en cas de blocage : {package}")
+        else:
+            print("⚠️ Appli au premier plan introuvable : relance désactivée."
+                  " Renseigne PACKAGE_AFREE dans config.py.")
+            relancer_apres = None
 
-    # Convertir les pourcentages en pixels
-    x = round(width * x_percent / 100)
-    y1 = round(height * start_y_percent / 100)
-    y2 = round(height * end_y_percent / 100)
+    likes = 0
+    deja_likees = 0  # d'affilée
+    try:
+        while True:
+            if not abonnement.encore_valide():
+                print(f"Bot arrêté. Total de likes : {likes}")
+                break
+            try:
+                tel.scroller()
+                time.sleep(1)
+                image = tel.capture()
+                debug_path = "debug_coeur.png" if debug_coeur else None
 
-    # Sécuriser les coordonnées
-    x = max(0, min(x, width - 1))
-    y1 = max(0, min(y1, height - 1))
-    y2 = max(0, min(y2, height - 1))
+                if detecter_like(image, like_x, like_y, debug_path=debug_path):
+                    deja_likees += 1
+                    print(f"❤️ Déjà likée ({deja_likees} d'affilée)")
+                    if relancer_apres and deja_likees >= relancer_apres:
+                        relancer_afree(tel, package)
+                        deja_likees = 0
+                else:
+                    tel.cliquer(like_x, like_y)
+                    likes += 1
+                    deja_likees = 0
+                    print(f"♡ → ❤️ Like n°{likes}")
+                    time.sleep(1)
 
-    print(f"Scroll vers le haut : ({x}, {y1}) → ({x}, {y2})")
+            except (subprocess.CalledProcessError, RuntimeError, OSError) as e:
+                # Téléphone déconnecté, capture ratée... on réessaie.
+                print(f"Erreur : {e} → nouvel essai dans 5 s...")
+                time.sleep(5)
+    except KeyboardInterrupt:
+        print(f"\nArrêt demandé. Total de likes : {likes}")
 
-    # Exécuter le scroll avec ADB
-    adb(
-        "shell", "input", "swipe",
-        str(x), str(y1),
-        str(x), str(y2),
-        str(duration)
-    )
 
 if __name__ == "__main__":
-    clique_tache()
+    # python main.py            → le seul téléphone connecté
+    # python main.py wifi       → un téléphone de config.TELEPHONES
+    # python main.py <id ADB>   → n'importe quel téléphone
+    device_id, options = choisir_telephone(sys.argv[1] if len(sys.argv) > 1
+                                           else None)
+    lancer(device_id, **options)

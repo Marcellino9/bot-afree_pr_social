@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block contenu %}
+<div class="carte" style="max-width:360px;margin:40px auto">
+  <h2>Connexion admin</h2>
+  {% if sans_mdp %}
+    <div class="msg erreur">ADMIN_PASSWORD n'est pas défini sur le serveur :
+      connexion impossible.</div>
+  {% endif %}
+  <form method="post" class="ligne">
+    <input type="password" name="mot_de_passe" placeholder="Mot de passe"
+           required autofocus style="flex:1">
+    <button class="principal">Entrer</button>
+  </form>
+</div>
+{% endblock %}

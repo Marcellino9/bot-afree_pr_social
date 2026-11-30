@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% block contenu %}
+
+{% if nouveau %}
+<div class="carte token">
+  <h2>Token de {{ nouveau.nom }}</h2>
+  <div class="doux">À envoyer à l'abonné. Il ne sera <b>plus affiché</b> ensuite.</div>
+  <code id="token">{{ nouveau.token }}</code>
+  <button type="button" class="principal"
+          onclick="navigator.clipboard.writeText(document.getElementById('token').textContent).then(() => this.textContent = 'Copié ✓')">
+    Copier
+  </button>
+</div>
+{% endif %}
+
+<div class="carte">
+  <h2>Nouvel abonné</h2>
+  <form method="post" action="{{ url_for('creer') }}" class="ligne">
+    <input name="nom" placeholder="Nom" required maxlength="100" style="flex:1 1 160px">
+    <input name="contact" placeholder="Contact (tél, WhatsApp…)" maxlength="100"
+           style="flex:1 1 160px">
+    <input name="jours" type="number" value="30" min="1" max="3650" class="jours"> jours
+    <button class="principal">Créer</button>
+  </form>
+</div>
+
+<div class="stats" style="margin-bottom:12px">
+  <span>Actifs : {{ compte.actif }}</span>
+  <span>Expirent bientôt : {{ compte.bientot }}</span>
+  <span>Expirés : {{ compte.expire }}</span>
+  <span>Suspendus : {{ compte.suspendu }}</span>
+</div>
+
+<div class="carte">
+  {% if not lignes %}
+    <p class="doux">Aucun abonné pour l'instant.</p>
+  {% else %}
+  <table>
+    <thead>
+      <tr><th>Abonné</th><th>Statut</th><th>Échéance</th>
+          <th>Dernière utilisation</th><th>Actions</th></tr>
+    </thead>
+    <tbody>
+    {% for a, code, libelle in lignes %}
+      <tr>
+        <td><b>{{ a.nom }}</b><br>
+            <span class="doux">{{ a.contact or "—" }} · token …{{ a.token_fin }}</span></td>
+        <td><span class="badge {{ code }}">{{ libelle }}</span></td>
+        <td>{{ a.expire_le | date_fr }}<br>
+            <span class="doux">depuis le {{ a.cree_le | date_fr }}</span></td>
+        <td>{{ a.derniere_utilisation | date_fr }}</td>
+        <td>
+          <form method="post" action="{{ url_for('renouveler', abonne_id=a.id) }}" class="inline">
+            <input name="jours" type="number" value="30" min="1" max="3650" class="jours">
+            <button class="principal">Renouveler</button>
+          </form><br>
+          <form method="post" action="{{ url_for('suspendre', abonne_id=a.id) }}" class="inline">
+            <button>{{ "Réactiver" if a.suspendu else "Suspendre" }}</button>
+          </form>
+          <form method="post" action="{{ url_for('regenerer', abonne_id=a.id) }}" class="inline"
+                onsubmit="return confirm('Nouveau token pour {{ a.nom }} ? L\'ancien ne marchera plus.')">
+            <button>Nouveau token</button>
+          </form>
+          <form method="post" action="{{ url_for('supprimer', abonne_id=a.id) }}" class="inline"
+                onsubmit="return confirm('Supprimer {{ a.nom }} ?')">
+            <button class="danger">Supprimer</button>
+          </form>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+</div>
+{% endblock %}
