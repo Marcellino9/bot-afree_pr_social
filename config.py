@@ -6,7 +6,7 @@ ADB_PATH = (r"C:\Program Files\Android\sdk\platform-tools\adb.exe"
             if os.name == "nt" else "adb")
 
 # Adresse du serveur d'abonnements (Vercel)
-SERVEUR_LICENCE = "https://TON-PROJET.vercel.app"
+SERVEUR_LICENCE = "https://bot-afree-one.vercel.app"
 
 # Sous Termux : secondes laissées pour ouvrir Afree avant de démarrer
 DELAI_TERMUX = 10
