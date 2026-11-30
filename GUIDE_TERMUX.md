@@ -19,20 +19,17 @@
 2. **Activer les options pour les développeurs** :
    Paramètres > À propos du téléphone > appuyer **7 fois** sur « Numéro de build ».
 
-3. **Copier le dossier du bot** dans le dossier **Téléchargements** du téléphone
-   (par câble, Drive, WhatsApp… ce qui est le plus simple).
+3. *(rien à copier : le bot est téléchargé à l'étape suivante)*
 
-4. **Ouvrir Termux** et taper ces deux lignes (Entrée après chacune) :
-
-   ```
-   termux-setup-storage
-   ```
-   → appuyer sur **Autoriser**.
+4. **Ouvrir Termux** et copier-coller ces lignes (Entrée après chacune) :
 
    ```
-   bash ~/storage/downloads/"Bot pr social"/installer.sh
+   pkg install -y git
+   git clone https://github.com/Marcellino9/bot-afree_pr_social ~/bot-afree
+   bash ~/bot-afree/installer.sh
    ```
-   (remplacer `Bot pr social` par le nom du dossier copié)
+
+   Le bot se **met à jour tout seul** à chaque lancement.
 
 5. **Suivre les questions à l'écran.** À la fin, il demande d'associer le téléphone :
    - Connecter le Wi-Fi.

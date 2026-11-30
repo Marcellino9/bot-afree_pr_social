@@ -6,14 +6,17 @@ Fonctionne en **données mobiles**, sans root, sur Android 7 ou plus récent.
 
 ## Installation (une seule fois)
 
-1. **Installer AutoX.js** : télécharger le fichier `.apk` depuis la page officielle
-   https://github.com/kkevsekk1/AutoX/releases (prendre la dernière version,
-   fichier se terminant par `.apk`), puis l'ouvrir et **Installer**
-   (autoriser « sources inconnues » si le téléphone le demande).
+1. **Installer AutoX.js** : sur la page
+   https://github.com/autox-community/AutoX/releases/tag/v6.6.8
+   télécharger **`Autox-v6-universal-release-v6.6.8.apk`**, l'ouvrir puis
+   **Installer** (autoriser « sources inconnues » si le téléphone le demande).
 
-2. **Copier le bot** : mettre le fichier `bot_afree.js` dans le dossier de scripts
-   d'AutoX.js (le chemin est indiqué dans AutoX.js > Paramètres), ou l'ouvrir
-   depuis le gestionnaire de fichiers avec **AutoX.js**.
+2. **Télécharger le bot** : ouvrir ce lien dans le navigateur du téléphone et
+   enregistrer le fichier (menu ⋮ > Télécharger) :
+   https://raw.githubusercontent.com/Marcellino9/bot-afree_pr_social/main/autoxjs/bot_afree.js
+   Puis le mettre dans le dossier de scripts d'AutoX.js (chemin indiqué dans
+   AutoX.js > Paramètres), ou l'ouvrir depuis « Téléchargements » avec **AutoX.js**.
+   Pour une mise à jour : retélécharger le fichier et remplacer l'ancien.
 
 3. **Android 13 et plus** — débloquer l'accessibilité :
    Paramètres > Applis > **AutoX.js** > menu **⋮** en haut à droite >

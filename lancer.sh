@@ -5,6 +5,16 @@
 cd "$(dirname "$(readlink -f "$0")")" || exit 1
 ADRESSE="localhost:5555"
 
+# Mise à jour automatique si le bot a été installé avec « git clone »
+if [ -d .git ]; then
+    if git pull --ff-only -q 2>/dev/null; then
+        echo "Bot à jour."
+    else
+        echo "⚠️ Mise à jour impossible (pas d'Internet ou fichiers modifiés) :"
+        echo "   la version actuelle est utilisée."
+    fi
+fi
+
 connecte() {
     adb connect "$1" 2>&1 | grep -q "connected to" \
         && adb -s "$1" get-state 2>/dev/null | grep -q "^device$"

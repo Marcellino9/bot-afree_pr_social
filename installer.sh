@@ -8,15 +8,16 @@ DEST="$HOME/bot-afree"
 
 echo "=== 1/4 Installation des outils (quelques minutes) ==="
 pkg update -y
-pkg install -y python python-pillow android-tools
+pkg install -y python python-pillow android-tools git
 
 echo
 echo "=== 2/4 Copie du bot dans $DEST ==="
 if [ "$SOURCE" != "$DEST" ]; then
     mkdir -p "$DEST"
     cp "$SOURCE"/*.py "$SOURCE"/*.sh "$DEST"/
+    chmod +x "$DEST"/*.sh
 fi
-chmod +x "$DEST"/*.sh
+# Dossier cloné avec git : on ne touche à rien (sinon les mises à jour échouent)
 
 echo
 echo "=== 3/4 Bouton sur l'écran d'accueil (appli Termux:Widget) ==="
