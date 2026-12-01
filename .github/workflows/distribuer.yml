@@ -1,0 +1,94 @@
+name: Distribuer le bot obfusqué
+
+# Obfusque le bot avec PyArmor et pousse la version client (brouillée)
+# vers le dépôt public dona-kely. Les clients clonent dona-kely ; le code
+# source en clair reste dans ce dépôt privé.
+#
+# Déclenché à la main pour l'instant (workflow_dispatch). Une fois validé,
+# on pourra ajouter « push: branches: [main] » pour automatiser.
+
+on:
+  workflow_dispatch:
+
+env:
+  DEPOT_PUBLIC: Antsatianafifa/dona-kely
+  PLATEFORME: linux.aarch64   # architecture du téléphone (uname -m = aarch64)
+
+jobs:
+  distribuer:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Récupérer le code source
+        uses: actions/checkout@v4
+
+      - name: Installer Python 3.14
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - name: Installer PyArmor
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install pyarmor
+
+      - name: Préparer le dossier de sortie
+        run: |
+          rm -rf release
+          mkdir -p release
+
+      - name: Version client de config.py (sans les appareils de dev)
+        run: |
+          # On retire les profils 'wifi' et 'usb' (identifiants matériels
+          # personnels) : le client n'utilise que 'termux'. On garde tout
+          # le reste du fichier. Le résultat est obfusqué juste après.
+          python - <<'PY'
+          import re, pathlib
+          src = pathlib.Path("config.py").read_text(encoding="utf-8")
+          bloc = '''TELEPHONES = {
+              # Le téléphone connecté à lui-même depuis Termux (adb tcpip 5555)
+              "termux": {
+                  "id": "localhost:5555",
+                  "relancer_apres": MAX_DEJA_LIKEES,
+              },
+          }
+          '''
+          src = re.sub(r"TELEPHONES = \{.*?\n\}\n", bloc, src, flags=re.S)
+          pathlib.Path("config_client.py").write_text(src, encoding="utf-8")
+          print(src[src.index("TELEPHONES"):])
+          PY
+          # On remplace config.py par la version client pour l'obfuscation
+          mv config_client.py config.py
+
+      - name: Obfusquer le bot (runtime pour le téléphone aarch64)
+        run: |
+          # --platform : runtime pour l'architecture du téléphone, pas celle
+          # du runner. Si PyArmor refuse (fonctionnalité Pro), ce step échoue
+          # ici : voir les plans de repli (runner ARM, ou obfuscation Termux).
+          pyarmor gen -O release --platform "$PLATEFORME" \
+            main.py licence.py config.py venot_main.py
+          echo "----- contenu de release/ -----"
+          ls -R release
+
+      - name: Ajouter les fichiers non-Python du client
+        run: |
+          cp lancer.sh installer.sh release/
+          cp requirements.txt release/
+          cp README.md GUIDE_TERMUX.md GUIDE_AUTOXJS.md release/ 2>/dev/null || true
+          cp -r autoxjs release/
+          chmod +x release/*.sh
+          echo "----- release complet -----"
+          ls -R release
+
+      - name: Publier vers le dépôt public dona-kely
+        env:
+          TOKEN: ${{ secrets.DONA_KELY_TOKEN }}
+        run: |
+          cd release
+          git init -q
+          git config user.name "Distribution bot"
+          git config user.email "distribution@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Mise à jour du bot (obfusqué)"
+          git branch -M main
+          git push -f "https://x-access-token:${TOKEN}@github.com/${DEPOT_PUBLIC}.git" main
+          echo "✅ Poussé vers ${DEPOT_PUBLIC}"
