@@ -8,7 +8,7 @@
  */
 
 // ================= Réglages =================
-var SERVEUR_LICENCE = "https://bot-afree-one.vercel.app"; // serveur d'abonnements
+var SERVEUR_LICENCE = "https://afree-seven.vercel.app"; // serveur d'abonnements
 var NOM_APPLI = "Afree";          // nom affiché sous l'icône d'Afree
 var PACKAGE_AFREE = null;         // ex. "com.exemple.afree" ; null = trouvé via le nom
 var LIKE_X = 92.7, LIKE_Y = 48.7; // position du cœur, en % de l'écran
