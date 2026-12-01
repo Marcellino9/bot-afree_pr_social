@@ -1,0 +1,51 @@
+name: Test obfuscation (PyArmor)
+
+# Déclenché à la main depuis l'onglet « Actions » de GitHub.
+# But : vérifier que PyArmor obfusque le bot et que le résultat s'importe
+# bien en Python 3.14, AVANT de brancher la distribution vers dona-kely.
+
+on:
+  workflow_dispatch:
+
+jobs:
+  obfusquer:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Récupérer le code source
+        uses: actions/checkout@v4
+
+      - name: Installer Python 3.14
+        id: py
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - name: Afficher la version exacte de Python
+        run: python --version
+
+      - name: Installer PyArmor et Pillow
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install pyarmor pillow
+
+      - name: Obfusquer le bot
+        run: |
+          rm -rf dist
+          pyarmor gen -O dist main.py licence.py config.py venot_main.py
+          echo "----- fichiers produits -----"
+          ls -R dist
+
+      - name: Vérifier que le code obfusqué s'importe (sans ADB)
+        working-directory: dist
+        run: |
+          # On vérifie juste que les modules se chargent en 3.14.
+          # main.py ne fait rien au simple import (tout est sous
+          # « if __name__ == '__main__' »), donc l'import suffit à
+          # prouver que l'obfuscation est compatible avec la version.
+          python -c "import config, licence, main; print('OK : modules obfusqués importés en', __import__('sys').version.split()[0])"
+
+      - name: Publier le résultat obfusqué comme artefact téléchargeable
+        uses: actions/upload-artifact@v4
+        with:
+          name: bot-obfusque
+          path: dist/
