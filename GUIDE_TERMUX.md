@@ -25,7 +25,7 @@
 
    ```
    pkg install -y git
-   git clone https://github.com/Marcellino9/bot-afree_pr_social ~/bot-afree
+   git clone https://github.com/Antsatianafifa/dona-kely ~/bot-afree
    bash ~/bot-afree/installer.sh
    ```
 

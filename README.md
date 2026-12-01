@@ -17,7 +17,7 @@ Deux possibilités, choisis-en une :
 
 ```
 pkg install -y git
-git clone https://github.com/Marcellino9/bot-afree_pr_social ~/bot-afree
+git clone https://github.com/Antsatianafifa/dona-kely ~/bot-afree
 bash ~/bot-afree/installer.sh
 ```
 Puis lancer avec le bouton **Bot Afree** ou `bash ~/bot-afree/lancer.sh`.
@@ -25,7 +25,7 @@ Puis lancer avec le bouton **Bot Afree** ou `bash ~/bot-afree/lancer.sh`.
 ### AutoX.js en bref
 
 Installer AutoX.js, puis télécharger
-[autoxjs/bot_afree.js](https://raw.githubusercontent.com/Marcellino9/bot-afree_pr_social/main/autoxjs/bot_afree.js)
+[autoxjs/bot_afree.js](https://raw.githubusercontent.com/Antsatianafifa/dona-kely/main/autoxjs/bot_afree.js)
 et l'ouvrir avec AutoX.js.
 
 ---
