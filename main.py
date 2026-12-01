@@ -2,6 +2,7 @@
 
 import os
 import re
+import struct
 import subprocess
 import sys
 import time
@@ -23,6 +24,8 @@ class Telephone:
         self.device_id = device_id
         # La résolution ne change pas : on la lit une seule fois.
         self.largeur, self.hauteur = self._lire_resolution()
+        # Capture rapide (format brut) : (largeur, hauteur, taille en-tête)
+        self._brut = self._calibrer_capture_brute()
 
     def adb(self, *args, text=False):
         return subprocess.run(
@@ -54,7 +57,8 @@ class Telephone:
         print(f"Clic à X={x}, Y={y}")
         self.adb("shell", "input", "tap", str(x), str(y))
 
-    def scroller(self, x_pct=50, debut_y_pct=80, fin_y_pct=30, duree_ms=600):
+    def scroller(self, x_pct=50, debut_y_pct=80, fin_y_pct=30,
+                 duree_ms=config.DUREE_SCROLL_MS):
         """Fait défiler le fil vers la publication suivante."""
         x, y1 = self._en_pixels(x_pct, debut_y_pct)
         _, y2 = self._en_pixels(x_pct, fin_y_pct)
@@ -71,6 +75,58 @@ class Telephone:
                 f"({len(donnees)} octets reçus)."
             )
         return Image.open(BytesIO(donnees)).convert("RGB")
+
+    def _calibrer_capture_brute(self):
+        """Prépare la capture brute (sans PNG), beaucoup plus rapide.
+
+        Retourne (largeur, hauteur, taille de l'en-tête), ou None si le
+        téléphone ne fournit pas un format exploitable (→ capture PNG).
+        """
+        try:
+            donnees = self.adb("exec-out", "screencap").stdout
+        except (subprocess.CalledProcessError, OSError):
+            return None
+        if len(donnees) < 16:
+            return None
+        largeur, hauteur, fmt = struct.unpack_from("<III", donnees)
+        if fmt != 1:  # 1 = RGBA_8888
+            return None
+        for entete in (16, 12):  # 16 octets depuis Android 9, 12 avant
+            if len(donnees) == entete + largeur * hauteur * 4:
+                return largeur, hauteur, entete
+        return None
+
+    def capture_zone(self, x_pct, y_pct, rayon_pct):
+        """Retourne seulement la zone autour de (x %, y %) (image PIL).
+
+        Ne transfère que les lignes utiles de l'écran, au lieu d'une
+        capture PNG complète.
+        """
+        if self._brut:
+            largeur, hauteur, entete = self._brut
+            y1 = max(0, round(hauteur * (y_pct - rayon_pct) / 100))
+            y2 = min(hauteur, round(hauteur * (y_pct + rayon_pct) / 100))
+            debut = entete + y1 * largeur * 4
+            taille = (y2 - y1) * largeur * 4
+            donnees = self.adb(
+                "exec-out",
+                f"screencap | tail -c +{debut + 1} | head -c {taille}").stdout
+            if len(donnees) == taille:
+                bande = Image.frombytes("RGBA", (largeur, y2 - y1), donnees)
+                x1 = max(0, round(largeur * (x_pct - rayon_pct) / 100))
+                x2 = min(largeur, round(largeur * (x_pct + rayon_pct) / 100))
+                return bande.crop((x1, 0, x2, y2 - y1)).convert("RGB")
+            print("⚠️ Capture rapide impossible : passage en capture PNG.")
+            self._brut = None
+
+        image = self.capture()
+        largeur, hauteur = image.size
+        return image.crop((
+            round(largeur * (x_pct - rayon_pct) / 100),
+            round(hauteur * (y_pct - rayon_pct) / 100),
+            round(largeur * (x_pct + rayon_pct) / 100),
+            round(hauteur * (y_pct + rayon_pct) / 100),
+        ))
 
     def app_au_premier_plan(self):
         """Retourne le paquet de l'appli affichée (ou None)."""
@@ -122,17 +178,14 @@ def choisir_telephone(argument=None):
     return argument, {"relancer_apres": config.MAX_DEJA_LIKEES}
 
 
-def detecter_like(image, x_pct=config.LIKE_X, y_pct=config.LIKE_Y,
-                  rayon=2.5, seuil=20, debug_path=None):
-    """Retourne True si le cœur est orange (publication déjà likée)."""
-    largeur, hauteur = image.size
-    centre_x = round(largeur * x_pct / 100)
-    centre_y = round(hauteur * y_pct / 100)
-    rayon_x = round(largeur * rayon / 100)
-    rayon_y = round(hauteur * rayon / 100)
+RAYON_COEUR = 2.5  # demi-taille de la zone analysée autour du cœur, en %
 
-    zone = image.crop((centre_x - rayon_x, centre_y - rayon_y,
-                       centre_x + rayon_x, centre_y + rayon_y))
+
+def detecter_like(zone, seuil=20, debug_path=None):
+    """Retourne True si le cœur est orange (publication déjà likée).
+
+    zone : image de la zone du cœur (Telephone.capture_zone).
+    """
     if debug_path:
         zone.save(debug_path)
 
@@ -145,6 +198,21 @@ def detecter_like(image, x_pct=config.LIKE_X, y_pct=config.LIKE_Y,
 
     print(f"Pourcentage orange : {pourcentage:.2f}%")
     return pourcentage >= seuil
+
+
+def confirmer_like(tel, x_pct, y_pct):
+    """Après un clic : True dès que le cœur est orange.
+
+    Revérifie jusqu'à config.CONFIRMATION_MAX secondes, pour ne pas
+    recliquer (et retirer le like) si le cœur change avec du retard.
+    """
+    time.sleep(config.PAUSE_APRES_LIKE)
+    limite = time.monotonic() + config.CONFIRMATION_MAX
+    while True:
+        if detecter_like(tel.capture_zone(x_pct, y_pct, RAYON_COEUR)):
+            return True
+        if time.monotonic() >= limite:
+            return False
 
 
 def ouvrir_afree(tel, package):
@@ -212,23 +280,31 @@ def lancer(device_id, relancer_apres=None, debug_coeur=False,
                 print(f"Bot arrêté. Total de likes : {likes}")
                 break
             try:
+                debut = time.monotonic()
                 tel.scroller()
-                time.sleep(1)
-                image = tel.capture()
+                time.sleep(config.PAUSE_APRES_SCROLL)
                 debug_path = "debug_coeur.png" if debug_coeur else None
 
-                if detecter_like(image, like_x, like_y, debug_path=debug_path):
+                if detecter_like(tel.capture_zone(like_x, like_y, RAYON_COEUR),
+                                 debug_path=debug_path):
                     deja_likees += 1
                     print(f"❤️ Déjà likée ({deja_likees} d'affilée)")
                     if relancer_apres and deja_likees >= relancer_apres:
                         relancer_afree(tel, package)
                         deja_likees = 0
                 else:
-                    tel.cliquer(like_x, like_y)
-                    likes += 1
-                    deja_likees = 0
-                    print(f"♡ → ❤️ Like n°{likes}")
-                    time.sleep(1)
+                    # Clic puis vérification : le tap peut être perdu si
+                    # la publication bougeait encore.
+                    for essai in range(1 + config.ESSAIS_LIKE):
+                        tel.cliquer(like_x, like_y)
+                        if confirmer_like(tel, like_x, like_y):
+                            likes += 1
+                            deja_likees = 0
+                            print(f"♡ → ❤️ Like n°{likes}")
+                            break
+                        print(f"⚠️ Like non pris en compte "
+                              f"(essai {essai + 1})")
+                print(f"⏱ {time.monotonic() - debut:.1f} s")
 
             except (subprocess.CalledProcessError, RuntimeError, OSError) as e:
                 # Téléphone déconnecté, capture ratée... on réessaie.

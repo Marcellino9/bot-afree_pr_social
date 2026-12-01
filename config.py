@@ -18,6 +18,16 @@ PACKAGE_AFREE = None
 # Coordonnées par défaut en % de l'écran (mesurées sur un écran 480x854)
 LIKE_X, LIKE_Y = 92.7, 48.7  # bouton cœur (445, 416)
 
+# Vitesse du bot (en secondes). Trop bas : likes manqués ; trop rapide
+# peut aussi paraître suspect à Afree.
+DUREE_SCROLL_MS = 250      # durée du glissement vers la publication suivante
+PAUSE_APRES_SCROLL = 0.1   # attente que la publication soit bien en place
+PAUSE_APRES_LIKE = 0.1     # attente avant de vérifier que le cœur est orange
+ESSAIS_LIKE = 3            # nouveaux clics si le like n'a pas été pris
+# Temps max pendant lequel on revérifie le cœur avant de recliquer
+# (évite de retirer un like qui s'affichait simplement avec du retard)
+CONFIRMATION_MAX = 1.0
+
 # Nombre de publications déjà likées d'affilée avant de relancer Afree
 MAX_DEJA_LIKEES = 30
 
