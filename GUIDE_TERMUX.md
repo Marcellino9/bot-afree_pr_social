@@ -3,7 +3,7 @@
 ## Ce qu'il faut
 
 - Le téléphone Android (Android 11 ou plus récent).
-- Une connexion Wi-Fi **seulement au moment du lancement** (Internet pas nécessaire).
+- Une connexion Wi-Fi **pendant que le bot tourne** (Internet pas nécessaire dessus).
 - 10 minutes pour l'installation, une seule fois.
 
 ---
@@ -13,6 +13,7 @@
 1. **Installer les applis** depuis **F-Droid** (https://f-droid.org) :
    - **Termux**
    - **Termux:Widget** (pour avoir un bouton sur l'écran d'accueil)
+   - **Termux:API** (pour être prévenu par une vibration si le bot est en pause)
 
    ⚠️ Ne pas prendre Termux sur le Play Store : cette version ne fonctionne plus.
 
@@ -50,7 +51,7 @@
 2. **Juste après un redémarrage du téléphone**, il demande un port :
    - Wi-Fi allumé, **Débogage sans fil** activé.
    - Taper le port affiché sous « Adresse IP et port » (chiffres après `:`).
-   - Ensuite, le Wi-Fi peut être coupé.
+   - Garder ensuite le Wi-Fi connecté (Internet pas nécessaire dessus).
 3. **La première fois**, coller le **token d'abonnement** reçu de
    l'administrateur (appui long dans Termux > Coller), puis Entrée.
    Il est mémorisé pour les fois suivantes.
@@ -66,6 +67,10 @@ Internet est nécessaire pour vérifier l'abonnement (données mobiles OK).
 ## Conseils
 
 - Laisser **l'écran allumé** pendant que le bot tourne.
+- Garder le **Wi-Fi connecté** (Internet pas nécessaire dessus). S'il se
+  coupe, le Débogage sans fil s'éteint : le téléphone **vibre** et affiche
+  « Bot Afree en pause ». Appuyer sur la notification, rallumer le
+  **Débogage sans fil** : le bot repart tout seul.
 - Paramètres > Batterie > **Termux** : choisir « **Non restreint** »,
   sinon Android peut arrêter le bot.
 - Si le bouton « Bot Afree » ne fait rien : Paramètres > Applis > **Termux** >

@@ -41,6 +41,10 @@ TIMEOUT_ADB = 30
 # Port fixe ouvert par lancer.sh (adb tcpip) ; rouvert tout seul si le
 # Wi-Fi a été coupé puis reconnecté
 PORT_FIXE_ADB = 5555
+# Téléphone injoignable depuis ce nombre de secondes : notification qui
+# vibre pour rallumer le Débogage sans fil (appli Termux:API), puis rappel
+ALERTE_APRES = 30
+RAPPEL_ALERTE = 300
 
 # Téléphones connus. Options possibles par téléphone :
 #   "id"             : identifiant ADB (voir `adb devices`)  — obligatoire

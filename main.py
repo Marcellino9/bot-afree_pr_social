@@ -23,11 +23,8 @@ EST_TERMUX = "TERMUX_VERSION" in os.environ
 ERREURS_ADB = (subprocess.SubprocessError, RuntimeError, OSError)
 
 
-def executer_adb(*args, text=False, check=True, entree=None):
-    """Lance une commande ADB, avec une durée max pour ne jamais rester figé.
-
-    entree : texte envoyé à la commande (ex. contenu d'un fichier).
-    """
+def executer_adb(*args, text=False, check=True):
+    """Lance une commande ADB, avec une durée max pour ne jamais rester figé."""
     try:
         return subprocess.run(
             [config.ADB_PATH, *args],
@@ -35,7 +32,6 @@ def executer_adb(*args, text=False, check=True, entree=None):
             text=text,
             check=check,
             timeout=config.TIMEOUT_ADB,
-            input=entree,
         )
     except FileNotFoundError:
         raise SystemExit(f"ADB introuvable ({config.ADB_PATH}) : "
@@ -192,7 +188,18 @@ def attendre_telephone(device_id):
         return False
     print("🔌 Téléphone injoignable par ADB : reconnexion...")
     tentative = 0
+    prochaine_alerte = time.monotonic() + config.ALERTE_APRES
+    alerte_envoyee = False
     while True:
+        if time.monotonic() >= prochaine_alerte:
+            # Coupure qui dure : il faut sans doute rallumer le Débogage
+            # sans fil à la main (le bot n'a pas le droit de le faire).
+            if notifier("Bot Afree en pause",
+                        "Rallume le Débogage sans fil (appuie ici)"):
+                print("📳 Notification envoyée : rallume le Débogage sans "
+                      "fil.")
+            alerte_envoyee = True
+            prochaine_alerte = time.monotonic() + config.RAPPEL_ALERTE
         try:
             executer_adb("start-server", check=False)
             if ":" in device_id:  # connecté par le réseau (ex. localhost:5555)
@@ -208,53 +215,45 @@ def attendre_telephone(device_id):
             pass
         if telephone_joignable(device_id):
             print("✅ Téléphone reconnecté.")
-            if est_local(device_id):
-                lancer_gardien_wifi(device_id)
+            if alerte_envoyee:
+                retirer_notification()
             return True
         tentative += 1
         time.sleep(config.ATTENTE_RECONNEXION)
 
 
-# Petit programme laissé sur le téléphone, avec les droits d'ADB : il rallume
-# le Débogage sans fil dès que le Wi-Fi revient (Termux n'a pas ce droit).
-# Il continue de tourner quand ADB est coupé, jusqu'au redémarrage.
-FICHIER_GARDIEN = "/data/local/tmp/gardien_afree.sh"
-PID_GARDIEN = "/data/local/tmp/gardien_afree.pid"
-SCRIPT_GARDIEN = f"""#!/system/bin/sh
-# Gardien du bot Afree : rallume le Débogage sans fil quand le Wi-Fi revient.
-echo $$ > {PID_GARDIEN}
-while true; do
-  if ip -4 addr 2>/dev/null | grep -q 'inet .*wlan' \\
-     && [ "$(settings get global adb_wifi_enabled)" != "1" ]; then
-    settings put global adb_wifi_enabled 1
-  fi
-  sleep 10
-done
-"""
-LANCEUR_GARDIEN = (
-    f"P={PID_GARDIEN}; "
-    "if [ -f $P ] && grep -q gardien_afree /proc/$(cat $P)/cmdline "
-    "2>/dev/null; then echo deja; "
-    "elif command -v setsid >/dev/null; then "
-    f"setsid nohup sh {FICHIER_GARDIEN} >/dev/null 2>&1 </dev/null & "
-    "echo lance; "
-    f"else nohup sh {FICHIER_GARDIEN} >/dev/null 2>&1 </dev/null & "
-    "echo lance; fi"
-)
+ID_NOTIFICATION = "bot_afree"
+OUVRIR_OPTIONS_DEV = ("am start -a "
+                      "android.settings.APPLICATION_DEVELOPMENT_SETTINGS")
 
 
-def lancer_gardien_wifi(device_id):
-    """Démarre le gardien du Débogage sans fil (s'il ne tourne pas déjà)."""
+def _termux_api(*commande):
+    """Lance une commande Termux:API ; False si l'appli n'est pas là.
+
+    Durée max : sans l'appli Termux:API, ces commandes peuvent rester
+    bloquées.
+    """
+    if not EST_TERMUX:
+        return False
     try:
-        executer_adb("-s", device_id, "shell", f"cat > {FICHIER_GARDIEN}",
-                     entree=SCRIPT_GARDIEN.encode())
-        sortie = executer_adb("-s", device_id, "shell", LANCEUR_GARDIEN,
-                              text=True).stdout
-        if "lance" in sortie:
-            print("🛡️ Gardien démarré : le Débogage sans fil se rallumera "
-                  "tout seul quand le Wi-Fi reviendra.")
-    except ERREURS_ADB as e:
-        print(f"⚠️ Gardien du Débogage sans fil impossible à démarrer ({e})")
+        return subprocess.run(commande, capture_output=True,
+                              timeout=10).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def notifier(titre, texte):
+    """Notification qui vibre et sonne ; appuyer dessus ouvre les options
+    pour les développeurs. Nécessite l'appli Termux:API."""
+    return _termux_api(
+        "termux-notification", "--id", ID_NOTIFICATION,
+        "--title", titre, "--content", texte,
+        "--priority", "high", "--vibrate", "500,300,500", "--sound",
+        "--action", OUVRIR_OPTIONS_DEV)
+
+
+def retirer_notification():
+    _termux_api("termux-notification-remove", ID_NOTIFICATION)
 
 
 def est_local(device_id):
@@ -442,8 +441,6 @@ def lancer(device_id, relancer_apres=None, debug_coeur=False,
             attendre_telephone(device_id)
             time.sleep(config.ATTENTE_RECONNEXION)
     print(f"Téléphone {device_id} : {tel.largeur}x{tel.hauteur}")
-    if est_local(device_id):
-        lancer_gardien_wifi(device_id)
 
     # Afree : config, sinon recherche dans les applis installées
     package = config.PACKAGE_AFREE or tel.chercher_package("afree")
