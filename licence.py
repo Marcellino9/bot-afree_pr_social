@@ -9,6 +9,7 @@ import urllib.parse
 import urllib.request
 
 import config
+from affichage import info, journal
 
 FICHIER_TOKEN = os.path.join(os.path.expanduser("~"), ".bot_afree_token")
 INTERVALLE = 3600       # vérification toutes les heures
@@ -45,10 +46,10 @@ def attendre_internet():
     """Bloque jusqu'au retour d'Internet. Retourne True s'il a fallu attendre."""
     if internet_ok():
         return False
-    print("📡 Pas d'Internet : le bot attend le retour de la connexion...")
+    info("📡 Plus d'Internet. Le bot attend que la connexion revienne...")
     while not internet_ok():
         time.sleep(config.ATTENTE_RECONNEXION)
-    print("📡 Internet rétabli.")
+    info("📡 Internet revenu, le bot reprend.")
     return True
 
 
@@ -89,6 +90,7 @@ class Licence:
 
         token = _lire_token()
         refus = 0
+        serveur_annonce = False
         while refus < ESSAIS:
             if not token:
                 token = input("Colle ton token d'abonnement : ").strip()
@@ -98,21 +100,30 @@ class Licence:
             try:
                 rep = interroger(token)
             except OSError as e:
-                print(f"⚠️ Serveur d'abonnement injoignable ({e}). "
-                      f"Nouvel essai dans {config.ATTENTE_RECONNEXION} s...")
-                attendre_internet()
-                time.sleep(config.ATTENTE_RECONNEXION)
+                journal(f"Serveur d'abonnement injoignable : {e}")
+                if not attendre_internet():
+                    # Internet est là : c'est le serveur qui ne répond pas
+                    if not serveur_annonce:
+                        info("⏳ Le serveur d'abonnement ne répond pas. "
+                             "Le bot réessaie tout seul...")
+                        serveur_annonce = True
+                    time.sleep(config.ATTENTE_RECONNEXION)
                 continue
             if rep.get("valide"):
                 _enregistrer_token(token)
-                print(f"✅ Abonnement valide jusqu'au {rep.get('expire_le')}"
-                      f" ({rep.get('jours_restants')} j restants)")
+                jours = rep.get("jours_restants")
+                restants = (f" ({jours} jour{'s' if jours > 1 else ''} "
+                            f"restant{'s' if jours > 1 else ''})"
+                            if isinstance(jours, int) else "")
+                info(f"✅ Abonnement valide jusqu'au {rep.get('expire_le')}"
+                     f"{restants}")
                 return cls(token)
             _oublier_token()
-            print(f"❌ {rep.get('raison', 'Token refusé')}")
+            info(f"❌ {rep.get('raison', 'Token refusé')}")
             token = None
             refus += 1
-        raise SystemExit("Aucun abonnement valide. Contacte l'administrateur.")
+        raise SystemExit("❌ Aucun abonnement valide. "
+                         "Contacte l'administrateur.")
 
     def encore_valide(self):
         """À appeler dans la boucle : revérifie toutes les heures.
@@ -124,13 +135,17 @@ class Licence:
         try:
             rep = interroger(self.token)
         except OSError as e:
-            print(f"⚠️ Vérification d'abonnement impossible ({e}), "
-                  "nouvel essai dans 5 min")
+            journal(f"Vérification d'abonnement impossible ({e}), "
+                    "nouvel essai dans 5 min")
             self.prochaine_verif = time.monotonic() + INTERVALLE_ERREUR
             return True
         if rep.get("valide"):
+            journal("Abonnement revérifié : valide")
             self.prochaine_verif = time.monotonic() + INTERVALLE
             return True
-        print(f"❌ {rep.get('raison', 'Abonnement invalide')}")
+        raison = rep.get("raison", "Abonnement invalide")
+        journal(f"Abonnement refusé : {raison}")
+        info(f"❌ Ton abonnement n'est plus valide ({raison.lower()}). "
+             "Contacte l'administrateur pour le renouveler.")
         _oublier_token()
         return False

@@ -7,14 +7,15 @@ import struct
 import subprocess
 import sys
 import time
-import traceback
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 
 from PIL import Image
 
+import affichage
 import config
 import licence
+from affichage import info, journal
 
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 EST_TERMUX = "TERMUX_VERSION" in os.environ
@@ -70,7 +71,7 @@ class Telephone:
 
     def cliquer(self, x_pct, y_pct):
         x, y = self._en_pixels(x_pct, y_pct)
-        print(f"Clic à X={x}, Y={y}")
+        journal(f"Clic à X={x}, Y={y}")
         self.adb("shell", "input", "tap", str(x), str(y))
 
     def scroller(self, x_pct=50, debut_y_pct=80, fin_y_pct=30,
@@ -78,7 +79,7 @@ class Telephone:
         """Fait défiler le fil vers la publication suivante."""
         x, y1 = self._en_pixels(x_pct, debut_y_pct)
         _, y2 = self._en_pixels(x_pct, fin_y_pct)
-        print(f"Scroll : ({x}, {y1}) → ({x}, {y2})")
+        journal(f"Scroll : ({x}, {y1}) → ({x}, {y2})")
         self.adb("shell", "input", "swipe",
                  str(x), str(y1), str(x), str(y2), str(duree_ms))
 
@@ -132,7 +133,7 @@ class Telephone:
                 x1 = max(0, round(largeur * (x_pct - rayon_pct) / 100))
                 x2 = min(largeur, round(largeur * (x_pct + rayon_pct) / 100))
                 return bande.crop((x1, 0, x2, y2 - y1)).convert("RGB")
-            print("⚠️ Capture rapide impossible : passage en capture PNG.")
+            journal("Capture rapide impossible : passage en capture PNG.")
             self._brut = None
 
         image = self.capture()
@@ -186,8 +187,10 @@ def attendre_telephone(device_id):
     """
     if telephone_joignable(device_id):
         return False
-    print("🔌 Téléphone injoignable par ADB : reconnexion...")
+    journal(f"Téléphone {device_id} injoignable par ADB : reconnexion")
+    local = est_local(device_id)
     tentative = 0
+    pause_annoncee = False
     prochaine_alerte = time.monotonic() + config.ALERTE_APRES
     alerte_envoyee = False
     while True:
@@ -196,8 +199,7 @@ def attendre_telephone(device_id):
             # sans fil à la main (le bot n'a pas le droit de le faire).
             if notifier("Bot Afree en pause",
                         "Rallume le Débogage sans fil (appuie ici)"):
-                print("📳 Notification envoyée : rallume le Débogage sans "
-                      "fil.")
+                journal("Notification « Bot Afree en pause » envoyée")
             alerte_envoyee = True
             prochaine_alerte = time.monotonic() + config.RAPPEL_ALERTE
         try:
@@ -214,10 +216,20 @@ def attendre_telephone(device_id):
         except subprocess.SubprocessError:
             pass
         if telephone_joignable(device_id):
-            print("✅ Téléphone reconnecté.")
+            journal("Téléphone reconnecté")
+            if pause_annoncee:
+                info("▶️  Débogage sans fil retrouvé, le bot reprend." if local
+                     else "▶️  Téléphone retrouvé, le bot reprend.")
             if alerte_envoyee:
                 retirer_notification()
             return True
+        if not pause_annoncee:
+            info("⏸️  Le bot est en pause : le Débogage sans fil est éteint.\n"
+                 "    → Rallume-le : Paramètres > Options pour les "
+                 "développeurs > Débogage sans fil" if local else
+                 "⏸️  Le bot est en pause : le téléphone ne répond plus.\n"
+                 "    → Vérifie le câble USB ou le Wi-Fi.")
+            pause_annoncee = True
         tentative += 1
         time.sleep(config.ATTENTE_RECONNEXION)
 
@@ -305,8 +317,8 @@ def rouvrir_port_fixe(device_id):
         if not telephone_joignable(adresse):
             executer_adb("disconnect", adresse, check=False)
             continue
-        print(f"🔑 Débogage sans fil trouvé sur le port {port} : "
-              f"réouverture du port {config.PORT_FIXE_ADB}...")
+        journal(f"Débogage sans fil trouvé sur le port {port} : "
+                f"réouverture du port {config.PORT_FIXE_ADB}")
         executer_adb("-s", adresse, "tcpip", str(config.PORT_FIXE_ADB),
                      check=False)
         for _ in range(5):
@@ -357,7 +369,7 @@ def detecter_like(zone, seuil=20, debug_path=None):
                  and hsv[i + 2] >= 80)
     pourcentage = orange / (len(hsv) // 3) * 100
 
-    print(f"Pourcentage orange : {pourcentage:.2f}%")
+    journal(f"Pourcentage orange : {pourcentage:.2f}%")
     return pourcentage >= seuil
 
 
@@ -386,7 +398,7 @@ def liker(tel, x_pct, y_pct):
         tel.cliquer(x_pct, y_pct)
         if confirmer_like(tel, x_pct, y_pct):
             return True
-        print(f"⚠️ Like non pris en compte (essai {essai + 1})")
+        journal(f"Like non pris en compte (essai {essai + 1})")
     return False
 
 
@@ -403,20 +415,25 @@ def relancer_afree(tel, package):
     Indépendant de la barre de navigation (3 boutons ou gestes) et du
     fabricant : aucun clic sur l'interface du système.
     """
-    print(f"Relance de {package}...")
+    journal(f"Relance de {package}")
     tel.adb("shell", "am", "force-stop", package)
     time.sleep(2)
     ouvrir_afree(tel, package)
 
 
-def retablir_afree(tel, package):
-    """Remet Afree en état de marche : attend Internet, puis la relance."""
+def retablir_afree(tel, package, message=None):
+    """Remet Afree en état de marche : attend Internet, puis la relance.
+
+    message : phrase affichée à l'utilisateur une fois Afree relancée.
+    """
     licence.attendre_internet()
     if package:
         relancer_afree(tel, package)
+        if message:
+            info(message)
     else:
-        print("⚠️ Paquet d'Afree inconnu : relance impossible. "
-              "Renseigne PACKAGE_AFREE dans config.py.")
+        journal("Paquet d'Afree inconnu : relance impossible "
+                "(renseigner PACKAGE_AFREE dans config.py)")
 
 
 def lancer(device_id, relancer_apres=None, debug_coeur=False,
@@ -437,22 +454,25 @@ def lancer(device_id, relancer_apres=None, debug_coeur=False,
             tel = Telephone(device_id)
             break
         except ERREURS_ADB as e:
-            print(f"Erreur : {e}")
+            journal(f"Erreur : {e}")
             attendre_telephone(device_id)
             time.sleep(config.ATTENTE_RECONNEXION)
-    print(f"Téléphone {device_id} : {tel.largeur}x{tel.hauteur}")
+    journal(f"Téléphone {device_id} : {tel.largeur}x{tel.hauteur}")
 
     # Afree : config, sinon recherche dans les applis installées
     package = config.PACKAGE_AFREE or tel.chercher_package("afree")
 
-    if EST_TERMUX:
+    if EST_TERMUX and package:
         # Termux est à l'écran : il faut amener Afree devant
-        if package:
-            print(f"Ouverture d'Afree ({package})...")
-            ouvrir_afree(tel, package)
-        else:
-            print(f"Ouvre Afree : démarrage dans {config.DELAI_TERMUX} s...")
-            time.sleep(config.DELAI_TERMUX)
+        info("▶️  Bot démarré. Afree s'ouvre...")
+        ouvrir_afree(tel, package)
+    elif EST_TERMUX:
+        info(f"👉 Ouvre Afree maintenant : le bot démarre dans "
+             f"{config.DELAI_TERMUX} secondes...")
+        time.sleep(config.DELAI_TERMUX)
+        info("▶️  Bot démarré.")
+    else:
+        info("▶️  Bot démarré.")
 
     # Le paquet sert à relancer Afree en cas de blocage
     if not package:
@@ -460,19 +480,21 @@ def lancer(device_id, relancer_apres=None, debug_coeur=False,
         if package == "com.termux":  # Afree n'a pas été ouverte à temps
             package = None
     if package:
-        print(f"Appli relancée en cas de blocage : {package}")
+        journal(f"Appli relancée en cas de blocage : {package}")
     else:
-        print("⚠️ Appli au premier plan introuvable : relance désactivée."
-              " Renseigne PACKAGE_AFREE dans config.py.")
+        journal("Appli au premier plan introuvable : relance désactivée "
+                "(renseigner PACKAGE_AFREE dans config.py)")
+        info("⚠️  Afree introuvable : le bot ne pourra pas la redémarrer si "
+             "elle se bloque.")
         relancer_apres = None
 
-    likes = 0
     deja_likees = 0  # d'affilée
     echecs_like = 0  # publications d'affilée où le like n'a pas pris
+    affichage.statut()
     try:
         while True:
             if not abonnement.encore_valide():
-                print(f"Bot arrêté. Total de likes : {likes}")
+                affichage.arret()
                 break
             try:
                 debut = time.monotonic()
@@ -483,41 +505,45 @@ def lancer(device_id, relancer_apres=None, debug_coeur=False,
                 if detecter_like(tel.capture_zone(like_x, like_y, RAYON_COEUR),
                                  debug_path=debug_path):
                     deja_likees += 1
-                    print(f"❤️ Déjà likée ({deja_likees} d'affilée)")
+                    journal(f"Déjà likée ({deja_likees} d'affilée)")
                     if relancer_apres and deja_likees >= relancer_apres:
                         relancer_afree(tel, package)
+                        info("🔄 Que des publications déjà likées : Afree a "
+                             "été redémarrée pour en charger de nouvelles.")
                         deja_likees = 0
                 elif liker(tel, like_x, like_y):
-                    likes += 1
+                    affichage.ajouter_like()
                     deja_likees = 0
                     echecs_like = 0
-                    print(f"♡ → ❤️ Like n°{likes}")
                 else:
                     # Afree est sans doute bloquée (pas d'Internet, écran
                     # d'erreur, fenêtre surgissante...) : on la relance.
                     echecs_like += 1
-                    print(f"❌ Like impossible ({echecs_like} publication(s)"
-                          " d'affilée)")
+                    journal(f"Like impossible ({echecs_like} publication(s)"
+                            " d'affilée)")
                     if (echecs_like >= config.ECHECS_LIKE_AVANT_RELANCE
                             or not licence.internet_ok()):
-                        retablir_afree(tel, package)
+                        retablir_afree(tel, package, "🔄 Afree ne répondait "
+                                       "plus : elle a été redémarrée.")
                         echecs_like = 0
                         deja_likees = 0
-                print(f"⏱ {time.monotonic() - debut:.1f} s")
+                journal(f"Publication traitée en "
+                        f"{time.monotonic() - debut:.1f} s")
+                affichage.statut()
 
             except ERREURS_ADB as e:
-                print(f"Erreur : {e}")
+                journal(f"Erreur : {e}")
                 if attendre_telephone(device_id):
                     # Reconnecté : Afree a pu se bloquer entre-temps
                     try:
                         retablir_afree(tel, package)
                     except ERREURS_ADB as e2:
-                        print(f"Erreur : {e2}")
+                        journal(f"Erreur : {e2}")
                 else:
                     # Erreur passagère (capture ratée...) : on réessaie
                     time.sleep(5)
     except KeyboardInterrupt:
-        print(f"\nArrêt demandé. Total de likes : {likes}")
+        affichage.arret()
 
 
 def lancer_sans_arret(device_id, **options):
@@ -530,16 +556,16 @@ def lancer_sans_arret(device_id, **options):
             lancer(device_id, **options)
             return
         except KeyboardInterrupt:
-            print("\nArrêt demandé.")
+            affichage.arret()
             return
-        except Exception as e:  # noqa: BLE001 - le bot ne doit pas mourir
-            traceback.print_exc()
-            print(f"💥 Erreur inattendue : {e} → redémarrage du bot dans "
-                  f"{config.ATTENTE_RECONNEXION} s...")
+        except Exception:  # noqa: BLE001 - le bot ne doit pas mourir
+            affichage.journal_exception("Erreur inattendue")
+            info(f"⚠️  Un problème inattendu est survenu. Le bot redémarre "
+                 f"dans {config.ATTENTE_RECONNEXION} secondes...")
             try:
                 time.sleep(config.ATTENTE_RECONNEXION)
             except KeyboardInterrupt:
-                print("\nArrêt demandé.")
+                affichage.arret()
                 return
 
 
