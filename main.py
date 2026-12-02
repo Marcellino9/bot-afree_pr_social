@@ -402,35 +402,34 @@ def liker(tel, x_pct, y_pct):
     return False
 
 
-def ouvrir_afree(tel, package):
+def ouvrir_afree(tel, package, message_pret="✅ Afree est prête"):
     """Ouvre Afree (ou la ramène au premier plan) via ADB."""
+    info("⏳ Afree en cours de démarrage...")
     tel.adb("shell", "monkey", "-p", package,
             "-c", "android.intent.category.LAUNCHER", "1")
     time.sleep(5)
+    info(message_pret)
 
 
-def relancer_afree(tel, package):
+def relancer_afree(tel, package, raison="🔄 Afree redémarre..."):
     """Ferme puis rouvre Afree via ADB.
 
     Indépendant de la barre de navigation (3 boutons ou gestes) et du
     fabricant : aucun clic sur l'interface du système.
+    raison : phrase affichée à l'utilisateur avant la relance.
     """
     journal(f"Relance de {package}")
+    info(raison)
     tel.adb("shell", "am", "force-stop", package)
     time.sleep(2)
-    ouvrir_afree(tel, package)
+    ouvrir_afree(tel, package, "✅ Afree est prête, le bot reprend")
 
 
-def retablir_afree(tel, package, message=None):
-    """Remet Afree en état de marche : attend Internet, puis la relance.
-
-    message : phrase affichée à l'utilisateur une fois Afree relancée.
-    """
+def retablir_afree(tel, package, raison="🔄 Afree redémarre..."):
+    """Remet Afree en état de marche : attend Internet, puis la relance."""
     licence.attendre_internet()
     if package:
-        relancer_afree(tel, package)
-        if message:
-            info(message)
+        relancer_afree(tel, package, raison)
     else:
         journal("Paquet d'Afree inconnu : relance impossible "
                 "(renseigner PACKAGE_AFREE dans config.py)")
@@ -464,8 +463,8 @@ def lancer(device_id, relancer_apres=None, debug_coeur=False,
 
     if EST_TERMUX and package:
         # Termux est à l'écran : il faut amener Afree devant
-        info("▶️  Bot démarré. Afree s'ouvre...")
-        ouvrir_afree(tel, package)
+        info("▶️  Bot démarré")
+        ouvrir_afree(tel, package, "✅ Afree est prête, c'est parti !")
     elif EST_TERMUX:
         info(f"👉 Ouvre Afree maintenant : le bot démarre dans "
              f"{config.DELAI_TERMUX} secondes...")
@@ -490,7 +489,6 @@ def lancer(device_id, relancer_apres=None, debug_coeur=False,
 
     deja_likees = 0  # d'affilée
     echecs_like = 0  # publications d'affilée où le like n'a pas pris
-    affichage.statut()
     try:
         while True:
             if not abonnement.encore_valide():
@@ -506,10 +504,12 @@ def lancer(device_id, relancer_apres=None, debug_coeur=False,
                                  debug_path=debug_path):
                     deja_likees += 1
                     journal(f"Déjà likée ({deja_likees} d'affilée)")
+                    affichage.publication("☑️  Déjà likée")
                     if relancer_apres and deja_likees >= relancer_apres:
-                        relancer_afree(tel, package)
-                        info("🔄 Que des publications déjà likées : Afree a "
-                             "été redémarrée pour en charger de nouvelles.")
+                        relancer_afree(tel, package,
+                                       "🔄 Que des publications déjà likées : "
+                                       "Afree redémarre pour en charger de "
+                                       "nouvelles...")
                         deja_likees = 0
                 elif liker(tel, like_x, like_y):
                     affichage.ajouter_like()
@@ -521,15 +521,16 @@ def lancer(device_id, relancer_apres=None, debug_coeur=False,
                     echecs_like += 1
                     journal(f"Like impossible ({echecs_like} publication(s)"
                             " d'affilée)")
+                    affichage.publication(
+                        f"⚠️  Afree ne répond pas ({echecs_like} sur "
+                        f"{config.ECHECS_LIKE_AVANT_RELANCE})")
                     if (echecs_like >= config.ECHECS_LIKE_AVANT_RELANCE
                             or not licence.internet_ok()):
-                        retablir_afree(tel, package, "🔄 Afree ne répondait "
-                                       "plus : elle a été redémarrée.")
+                        retablir_afree(tel, package)
                         echecs_like = 0
                         deja_likees = 0
                 journal(f"Publication traitée en "
                         f"{time.monotonic() - debut:.1f} s")
-                affichage.statut()
 
             except ERREURS_ADB as e:
                 journal(f"Erreur : {e}")

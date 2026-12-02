@@ -1,14 +1,15 @@
 """Messages pour l'utilisateur dans Termux ; détails techniques dans bot.log.
 
-- info()    : phrase simple affichée à l'écran (et notée dans bot.log)
-- journal() : détail technique, seulement dans bot.log
-- statut()  : ligne « ❤️ 127 likes · en marche depuis 1 h 12 min », mise
-              à jour sur place au lieu d'ajouter une ligne par publication
+Chaque message est une ligne précédée de l'heure, pour suivre le bot :
+    14:02:18  ⬇️  Scroll → ❤️  Like n°1
+
+- info()        : phrase simple affichée à l'écran (et notée dans bot.log)
+- journal()     : détail technique, seulement dans bot.log
+- publication() : une ligne par publication (« Scroll → résultat »)
 """
 
 import logging
 import os
-import sys
 import time
 from logging.handlers import RotatingFileHandler
 
@@ -31,28 +32,25 @@ try:
 except OSError:
     _log.addHandler(logging.NullHandler())
 
-_EFFACER_LIGNE = "\r\033[K"
-_TERMINAL = sys.stdout.isatty()
+# Bilan affiché tous les BILAN_TOUS_LES likes
+BILAN_TOUS_LES = 10
+
 _debut = time.monotonic()
-_statut_affiche = False  # la ligne de statut est actuellement à l'écran
-_statut_actif = False    # le bot tourne : on réaffiche le statut après un message
 likes = 0
 
 
 def _ecrire(texte):
-    global _statut_affiche
-    if _statut_affiche:
-        sys.stdout.write(_EFFACER_LIGNE)
-        _statut_affiche = False
-    print(texte, flush=True)
+    """Affiche le texte précédé de l'heure ; les lignes suivantes d'un
+    message sur plusieurs lignes sont alignées sous la première."""
+    heure = time.strftime("%H:%M:%S")
+    marge = "\n" + " " * (len(heure) + 2)
+    print(f"{heure}  {texte.replace(chr(10), marge)}", flush=True)
 
 
 def info(message):
     """Message pour l'utilisateur."""
     _log.info(message)
     _ecrire(message)
-    if _statut_actif:
-        statut()
 
 
 def journal(message):
@@ -60,8 +58,6 @@ def journal(message):
     _log.info(message)
     if getattr(config, "AFFICHAGE_DETAILLE", False):
         _ecrire(f"   {message}")
-        if _statut_actif:
-            statut()
 
 
 def journal_exception(message):
@@ -83,28 +79,20 @@ def _duree(secondes):
     return f"{heures} h {minutes:02d} min"
 
 
-def statut():
-    """Affiche (ou met à jour) la ligne de statut."""
-    global _statut_affiche, _statut_actif
-    _statut_actif = True
-    if not _TERMINAL:
-        return
-    texte = (f"❤️ {pluriel(likes, 'like')} · en marche depuis "
-             f"{_duree(time.monotonic() - _debut)}")
-    sys.stdout.write(_EFFACER_LIGNE + texte)
-    sys.stdout.flush()
-    _statut_affiche = True
+def publication(resultat):
+    """Une ligne par publication : « ⬇️  Scroll → résultat »."""
+    info(f"⬇️  Scroll → {resultat}")
 
 
 def ajouter_like():
     global likes
     likes += 1
-    _log.info(f"Like n°{likes}")
-    statut()
+    publication(f"❤️  Like n°{likes}")
+    if likes % BILAN_TOUS_LES == 0:
+        info(f"📊 {pluriel(likes, 'like')} en "
+             f"{_duree(time.monotonic() - _debut)}")
 
 
 def arret():
     """Message de fin, avec le total de likes."""
-    global _statut_actif
-    _statut_actif = False
     info(f"⏹️  Bot arrêté. {pluriel(likes, 'like')} au total.")
