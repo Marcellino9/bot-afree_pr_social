@@ -8,7 +8,7 @@ DEST="$HOME/bot-afree"
 
 echo "=== 1/4 Installation des outils (quelques minutes) ==="
 pkg update -y
-pkg install -y python python-pillow android-tools git
+pkg install -y python python-pillow android-tools git termux-api
 
 echo
 echo "=== 2/4 Copie du bot dans $DEST ==="

@@ -31,6 +31,21 @@ CONFIRMATION_MAX = 1.0
 # Nombre de publications déjà likées d'affilée avant de relancer Afree
 MAX_DEJA_LIKEES = 30
 
+# Auto-réparation : le bot se remet en marche tout seul
+# Publications d'affilée où le like ne passe pas avant de relancer Afree
+ECHECS_LIKE_AVANT_RELANCE = 2
+# Secondes entre deux tentatives quand Internet ou le téléphone est coupé
+ATTENTE_RECONNEXION = 10
+# Durée max d'une commande ADB (évite que le bot reste figé)
+TIMEOUT_ADB = 30
+# Port fixe ouvert par lancer.sh (adb tcpip) ; rouvert tout seul si le
+# Wi-Fi a été coupé puis reconnecté
+PORT_FIXE_ADB = 5555
+# Téléphone injoignable depuis ce nombre de secondes : notification qui
+# vibre pour rallumer le Débogage sans fil (appli Termux:API), puis rappel
+ALERTE_APRES = 30
+RAPPEL_ALERTE = 300
+
 # Téléphones connus. Options possibles par téléphone :
 #   "id"             : identifiant ADB (voir `adb devices`)  — obligatoire
 #   "relancer_apres" : nb de déjà likées d'affilée avant relance (None = jamais)

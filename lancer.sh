@@ -36,7 +36,7 @@ if ! connecte "$ADRESSE"; then
         exit 1
     fi
 
-    # Port fixe qui reste ouvert même sans Wi-Fi, jusqu'au redémarrage
+    # Port fixe ; il se ferme si le Wi-Fi est coupé (le bot le rouvre alors)
     adb -s "localhost:$PORT" tcpip 5555 >/dev/null
     for _ in 1 2 3 4 5; do
         sleep 2
@@ -47,7 +47,7 @@ if ! connecte "$ADRESSE"; then
         read -r -p "Entrée pour fermer..." _
         exit 1
     fi
-    echo "✅ Connecté. Tu peux couper le Wi-Fi."
+    echo "✅ Connecté. Garde le Wi-Fi connecté (Internet pas nécessaire)."
 fi
 
 termux-wake-lock 2>/dev/null
