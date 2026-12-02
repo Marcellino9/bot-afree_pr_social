@@ -12,7 +12,9 @@ on:
 
 env:
   DEPOT_PUBLIC: Antsatianafifa/dona-kely
-  PLATEFORME: linux.aarch64   # architecture du téléphone (uname -m = aarch64)
+  PLATEFORME: android.aarch64   # Termux = Android (bionic), pas Linux glibc.
+                                # Avec linux.aarch64, le runtime réclame
+                                # libpthread.so.0, absent sur Android.
 
 jobs:
   distribuer:
