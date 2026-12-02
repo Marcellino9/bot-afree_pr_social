@@ -29,7 +29,7 @@ ESSAIS_LIKE = 3            # nouveaux clics si le like n'a pas été pris
 CONFIRMATION_MAX = 1.0
 
 # Nombre de publications déjà likées d'affilée avant de relancer Afree
-MAX_DEJA_LIKEES = 30
+MAX_DEJA_LIKEES = 10
 
 # Auto-réparation : le bot se remet en marche tout seul
 # Publications d'affilée où le like ne passe pas avant de relancer Afree

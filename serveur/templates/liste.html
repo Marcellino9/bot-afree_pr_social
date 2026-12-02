@@ -31,6 +31,13 @@
   <span>Suspendus : {{ compte.suspendu }}</span>
 </div>
 
+<div class="stats" style="margin-bottom:12px">
+  <span>🟢 Bots en marche : {{ bots.marche }}</span>
+  <span>🟠 En pause : {{ bots.pause }}</span>
+  <span>🔴 Sans nouvelles : {{ bots.silence }}</span>
+  <span>⚪ Arrêtés : {{ bots.arrete }}</span>
+</div>
+
 <div class="carte">
   {% if not lignes %}
     <p class="doux">Aucun abonné pour l'instant.</p>
@@ -38,17 +45,18 @@
   <table>
     <thead>
       <tr><th>Abonné</th><th>Statut</th><th>Échéance</th>
-          <th>Dernière utilisation</th><th>Actions</th></tr>
+          <th>Bot en direct</th><th>Actions</th></tr>
     </thead>
     <tbody>
-    {% for a, code, libelle in lignes %}
+    {% for a, code, libelle, code_bot, libelle_bot, details_bot in lignes %}
       <tr>
         <td><b>{{ a.nom }}</b><br>
             <span class="doux">{{ a.contact or "—" }} · token …{{ a.token_fin }}</span></td>
         <td><span class="badge {{ code }}">{{ libelle }}</span></td>
         <td>{{ a.expire_le | date_fr }}<br>
             <span class="doux">depuis le {{ a.cree_le | date_fr }}</span></td>
-        <td>{{ a.derniere_utilisation | date_fr }}</td>
+        <td><span class="badge bot-{{ code_bot }}">{{ libelle_bot }}</span>
+            {% for detail in details_bot %}<br><span class="doux">{{ detail }}</span>{% endfor %}</td>
         <td>
           <form method="post" action="{{ url_for('renouveler', abonne_id=a.id) }}" class="inline">
             <input name="jours" type="number" value="30" min="1" max="3650" class="jours">
@@ -72,4 +80,20 @@
   </table>
   {% endif %}
 </div>
+
+<script>
+  // Rafraîchit la page chaque minute pour suivre les bots en direct, sauf si
+  // un token vient d'être affiché ou si on est en train de remplir un champ.
+  setInterval(function () {
+    var actif = document.activeElement;
+    var saisie = Array.prototype.some.call(
+      document.querySelectorAll("input[name=nom], input[name=contact]"),
+      function (champ) { return champ.value !== ""; });
+    if (document.querySelector(".token") || saisie
+        || (actif && actif.tagName === "INPUT")) {
+      return;
+    }
+    location.reload();
+  }, 60000);
+</script>
 {% endblock %}

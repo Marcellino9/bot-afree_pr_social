@@ -1,14 +1,20 @@
 """Serveur d'abonnements du bot Afree.
 
 - API  : POST /api/verifier  {"token": "..."}  → le bot vérifie son abonnement.
+         POST /api/suivi     {"token", "etat", "detail", "likes", "duree"}
+                             → le bot donne de ses nouvelles (toutes les 5 min
+                               et à chaque changement d'état).
 - Admin: interface web protégée par mot de passe (liste, création,
-         renouvellement, suspension, nouveau token, suppression).
+         renouvellement, suspension, nouveau token, suppression), avec
+         l'état de chaque bot en direct.
 
 Variables d'environnement :
     ADMIN_PASSWORD  mot de passe de l'interface admin (obligatoire)
     SECRET_KEY      clé secrète des sessions (obligatoire en production)
     DATABASE_URL    base Postgres (Vercel + Neon). Absente : SQLite local.
     BOT_DB          chemin de la base SQLite locale (défaut : abonnes.db)
+    FUSEAU_HEURES   décalage horaire pour l'affichage des heures (défaut : 3,
+                    heure de Madagascar)
 """
 
 import hashlib
@@ -31,6 +37,9 @@ ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
 SECRET_KEY = os.environ.get("SECRET_KEY")
 JOURS_MAX = 3650
 BIENTOT = 3  # jours restants à partir desquels on alerte
+SILENCE_MINUTES = 15  # sans nouvelles du bot depuis : « Plus de nouvelles »
+ETATS_BOT = ("marche", "pause", "arret")
+FUSEAU = timezone(timedelta(hours=int(os.environ.get("FUSEAU_HEURES", "3"))))
 
 if os.environ.get("VERCEL") and not (SECRET_KEY and DATABASE_URL):
     # Sur Vercel, ni les fichiers ni une clé aléatoire ne survivent
@@ -59,6 +68,18 @@ CREATE TABLE IF NOT EXISTS abonnes (
 );
 """
 
+# Dernières nouvelles de chaque bot (une ligne par abonné)
+SCHEMA_SUIVI = """
+CREATE TABLE IF NOT EXISTS suivi (
+    abonne_id INTEGER PRIMARY KEY,
+    etat      TEXT NOT NULL,                -- marche, pause, arret
+    detail    TEXT NOT NULL DEFAULT '',     -- ex. « Débogage sans fil éteint »
+    likes     INTEGER NOT NULL DEFAULT 0,   -- depuis le lancement du bot
+    lance_le  TEXT NOT NULL,
+    maj_le    TEXT NOT NULL
+);
+"""
+
 
 class Base:
     """Connexion Postgres (DATABASE_URL) ou SQLite, avec des requêtes en « ? »."""
@@ -78,6 +99,7 @@ class Base:
             id_auto = "INTEGER PRIMARY KEY AUTOINCREMENT"
         if not Base.schema_pret:
             self.conn.execute(SCHEMA.format(id_auto=id_auto))
+            self.conn.execute(SCHEMA_SUIVI)
             self.conn.commit()
             Base.schema_pret = True
 
@@ -141,6 +163,51 @@ def statut(abonne):
     return "actif", f"Actif ({restants} j)"
 
 
+def duree_fr(secondes):
+    """« 2 min », « 1 h 20 »."""
+    minutes = max(0, int(secondes) // 60)
+    if minutes < 1:
+        return "moins d'1 min"
+    if minutes < 60:
+        return f"{minutes} min"
+    heures, minutes = divmod(minutes, 60)
+    if heures < 48:
+        return f"{heures} h {minutes:02d}"
+    return f"{heures // 24} jours"
+
+
+def heure_fr(d):
+    """Heure locale (FUSEAU_HEURES) ; avec la date si ce n'est pas aujourd'hui."""
+    local = d.astimezone(FUSEAU)
+    if local.date() == maintenant().astimezone(FUSEAU).date():
+        return local.strftime("%H:%M")
+    return local.strftime("%d/%m %H:%M")
+
+
+def etat_bot(ligne):
+    """État du bot en direct : (code, libellé, [lignes de détail])."""
+    if not ligne["maj_le"]:
+        return "aucun", "Pas encore de nouvelles", []
+    maj = lire_date(ligne["maj_le"])
+    likes = f"{ligne['likes']} like{'s' if ligne['likes'] > 1 else ''}"
+    depuis = f"{likes} depuis {heure_fr(lire_date(ligne['lance_le']))}"
+    ecart = (maintenant() - maj).total_seconds()
+    if ligne["etat"] == "arret":
+        libelle = f"Arrêté à {heure_fr(maj)}"
+        if ligne["detail"]:
+            libelle += f" ({ligne['detail']})"
+        return "arrete", libelle, [likes]
+    if ecart > SILENCE_MINUTES * 60:
+        return "silence", "Plus de nouvelles", [depuis,
+                                               f"depuis {duree_fr(ecart)}"]
+    if ligne["etat"] == "pause":
+        libelle = "En pause"
+        if ligne["detail"]:
+            libelle += f" : {ligne['detail']}"
+        return "pause", libelle, [depuis, f"il y a {duree_fr(ecart)}"]
+    return "marche", "En marche", [depuis, f"il y a {duree_fr(ecart)}"]
+
+
 def lire_jours(defaut=30):
     try:
         jours = int(request.form.get("jours", defaut))
@@ -189,6 +256,38 @@ def api_verifier():
     return jsonify(valide=True, **reponse)
 
 
+@app.post("/api/suivi")
+def api_suivi():
+    """Le bot donne de ses nouvelles : état, likes, durée depuis le lancement."""
+    donnees = request.get_json(silent=True) or {}
+    token = str(donnees.get("token", "")).strip()
+    etat = str(donnees.get("etat", ""))
+    try:
+        likes = max(0, min(int(donnees.get("likes", 0)), 10_000_000))
+        duree = max(0, min(int(donnees.get("duree", 0)), 365 * 86400))
+    except (TypeError, ValueError):
+        return jsonify(ok=False, raison="Données invalides"), 400
+    if etat not in ETATS_BOT:
+        return jsonify(ok=False, raison="État inconnu"), 400
+    abonne = db().execute("SELECT id FROM abonnes WHERE token_hash = ?",
+                          (hacher(token),)).fetchone() if token else None
+    if abonne is None:
+        return jsonify(ok=False, raison="Token inconnu"), 404
+
+    instant = maintenant()
+    db().execute(
+        "INSERT INTO suivi (abonne_id, etat, detail, likes, lance_le, maj_le)"
+        " VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (abonne_id) DO UPDATE SET"
+        " etat = excluded.etat, detail = excluded.detail,"
+        " likes = excluded.likes, lance_le = excluded.lance_le,"
+        " maj_le = excluded.maj_le",
+        (abonne["id"], etat, str(donnees.get("detail", ""))[:100], likes,
+         (instant - timedelta(seconds=duree)).isoformat(timespec="seconds"),
+         instant.isoformat(timespec="seconds")))
+    db().commit()
+    return jsonify(ok=True)
+
+
 # ---------------------------------------------------------------- Admin
 @app.route("/login", methods=["GET", "POST"])
 def login():
@@ -215,11 +314,17 @@ def logout():
 @admin_requis
 def liste():
     abonnes = db().execute(
-        "SELECT * FROM abonnes ORDER BY expire_le").fetchall()
-    lignes = [(a, *statut(a)) for a in abonnes]
-    compte = {code: sum(1 for _, c, _ in lignes if c == code)
+        "SELECT a.*, s.etat, s.detail, s.likes, s.lance_le, s.maj_le"
+        " FROM abonnes a LEFT JOIN suivi s ON s.abonne_id = a.id"
+        " ORDER BY a.expire_le").fetchall()
+    # (abonné, code, libellé, code du bot, libellé du bot, détails du bot)
+    lignes = [(a, *statut(a), *etat_bot(a)) for a in abonnes]
+    compte = {code: sum(1 for ligne in lignes if ligne[1] == code)
               for code in ("actif", "bientot", "expire", "suspendu")}
+    bots = {code: sum(1 for ligne in lignes if ligne[3] == code)
+            for code in ("marche", "pause", "silence", "arrete")}
     return render_template("liste.html", lignes=lignes, compte=compte,
+                           bots=bots,
                            nouveau=session.pop("nouveau_token", None))
 
 
@@ -303,6 +408,7 @@ def regenerer(abonne_id):
 def supprimer(abonne_id):
     abonne = charger(abonne_id)
     if abonne:
+        db().execute("DELETE FROM suivi WHERE abonne_id = ?", (abonne_id,))
         db().execute("DELETE FROM abonnes WHERE id = ?", (abonne_id,))
         db().commit()
         flash(f"{abonne['nom']} supprimé.", "ok")

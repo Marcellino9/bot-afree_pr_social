@@ -14,7 +14,7 @@ var PACKAGE_AFREE = null;         // ex. "com.exemple.afree" ; null = trouvé vi
 var LIKE_X = 92.7, LIKE_Y = 48.7; // position du cœur, en % de l'écran
 var RAYON = 2.5;                  // demi-taille de la zone analysée, en %
 var SEUIL = 20;                   // % de pixels orange => publication déjà likée
-var MAX_DEJA_LIKEES = 30;         // relance d'Afree après N déjà likées d'affilée (0 = jamais)
+var MAX_DEJA_LIKEES = 10;         // relance d'Afree après N déjà likées d'affilée (0 = jamais)
 var PAS = 2;                      // analyse 1 pixel sur PAS (plus rapide)
 // ============================================
 
