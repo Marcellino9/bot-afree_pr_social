@@ -32,12 +32,20 @@
 
    Le bot se **met à jour tout seul** à chaque lancement.
 
-5. **Suivre les questions à l'écran.** À la fin, il demande d'associer le téléphone :
+5. **Suivre les questions à l'écran.** À la fin, il demande d'associer le téléphone
+   (pas besoin d'écran partagé) :
    - Connecter le Wi-Fi.
+   - Paramètres > Applis > **Termux:API** : autoriser
+     « **Superposition sur d'autres applis** ».
    - Paramètres > Options pour les développeurs > **Débogage sans fil** : activer.
-   - Mettre **Termux et les Paramètres en écran partagé**.
    - Appuyer sur **« Associer l'appareil avec un code d'association »**.
-   - Taper dans Termux le **port** (les chiffres après `:`) puis le **code à 6 chiffres**.
+     **Retenir le port** (chiffres après `:`) **et le code à 6 chiffres**.
+   - Une petite boîte s'ouvre par-dessus : taper le **code**. Si elle ne
+     s'ouvre pas : descendre les notifications et appuyer sur
+     **« Saisir le code »** (notification « Bot Afree : association »).
+     Le port n'est demandé que si le bot ne le trouve pas tout seul.
+   - Un message « Téléphone associé » confirme. ⚠️ Ne pas fermer la
+     fenêtre d'association avant d'avoir tapé le code.
 
 6. **Ajouter le bouton** : appui long sur l'écran d'accueil > Widgets >
    **Termux:Widget** > le poser. Le bouton **« Bot Afree »** apparaît dedans.
