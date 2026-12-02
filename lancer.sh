@@ -51,7 +51,7 @@ if ! connecte "$ADRESSE"; then
 fi
 
 termux-wake-lock 2>/dev/null
-echo "Bot démarré. Pour l'arrêter : reviens dans Termux et fais Ctrl+C"
+echo "Pour arrêter le bot : reviens dans Termux et fais Ctrl+C"
 echo "(ou ferme la notification Termux)."
 python main.py termux
 termux-wake-unlock 2>/dev/null

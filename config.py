@@ -46,6 +46,10 @@ PORT_FIXE_ADB = 5555
 ALERTE_APRES = 30
 RAPPEL_ALERTE = 300
 
+# Affichage dans Termux : False = messages simples pour l'utilisateur
+# (les détails techniques vont dans bot.log) ; True = tout afficher (dev)
+AFFICHAGE_DETAILLE = False
+
 # Téléphones connus. Options possibles par téléphone :
 #   "id"             : identifiant ADB (voir `adb devices`)  — obligatoire
 #   "relancer_apres" : nb de déjà likées d'affilée avant relance (None = jamais)

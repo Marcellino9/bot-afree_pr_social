@@ -65,7 +65,7 @@ jobs:
           # du runner. Si PyArmor refuse (fonctionnalité Pro), ce step échoue
           # ici : voir les plans de repli (runner ARM, ou obfuscation Termux).
           pyarmor gen -O release --platform "$PLATEFORME" \
-            main.py licence.py config.py venot_main.py
+            main.py licence.py config.py affichage.py venot_main.py
           echo "----- contenu de release/ -----"
           ls -R release
 

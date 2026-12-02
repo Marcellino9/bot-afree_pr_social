@@ -31,7 +31,7 @@ jobs:
       - name: Obfusquer le bot
         run: |
           rm -rf dist
-          pyarmor gen -O dist main.py licence.py config.py venot_main.py
+          pyarmor gen -O dist main.py licence.py config.py affichage.py venot_main.py
           echo "----- fichiers produits -----"
           ls -R dist
 
@@ -42,7 +42,7 @@ jobs:
           # main.py ne fait rien au simple import (tout est sous
           # « if __name__ == '__main__' »), donc l'import suffit à
           # prouver que l'obfuscation est compatible avec la version.
-          python -c "import config, licence, main; print('OK : modules obfusqués importés en', __import__('sys').version.split()[0])"
+          python -c "import config, affichage, licence, main; print('OK : modules obfusqués importés en', __import__('sys').version.split()[0])"
 
       - name: Publier le résultat obfusqué comme artefact téléchargeable
         uses: actions/upload-artifact@v4
