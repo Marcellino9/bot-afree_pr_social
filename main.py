@@ -2,11 +2,13 @@
 
 import os
 import re
+import socket
 import struct
 import subprocess
 import sys
 import time
 import traceback
+from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 
 from PIL import Image
@@ -185,18 +187,88 @@ def attendre_telephone(device_id):
     if telephone_joignable(device_id):
         return False
     print("🔌 Téléphone injoignable par ADB : reconnexion...")
+    tentative = 0
     while True:
         try:
             executer_adb("start-server", check=False)
             if ":" in device_id:  # connecté par le réseau (ex. localhost:5555)
                 executer_adb("disconnect", device_id, check=False)
                 executer_adb("connect", device_id, check=False)
+                # Le port fixe s'est fermé (Wi-Fi coupé) : on passe par le
+                # nouveau port du Débogage sans fil, une fois sur trois
+                # (la recherche du port prend quelques secondes).
+                if (tentative % 3 == 0 and est_local(device_id)
+                        and not telephone_joignable(device_id)):
+                    rouvrir_port_fixe(device_id)
         except subprocess.SubprocessError:
             pass
         if telephone_joignable(device_id):
             print("✅ Téléphone reconnecté.")
             return True
+        tentative += 1
         time.sleep(config.ATTENTE_RECONNEXION)
+
+
+def est_local(device_id):
+    """True si le bot tourne sur le téléphone lui-même (Termux)."""
+    return EST_TERMUX and device_id.split(":")[0] in ("localhost", "127.0.0.1")
+
+
+def ports_debogage_sans_fil():
+    """Ports possibles du Débogage sans fil sur ce téléphone.
+
+    Ce port change à chaque fois que le Wi-Fi se reconnecte. On le cherche
+    d'abord via mDNS (annonce d'ADB), sinon en testant les ports ouverts.
+    """
+    ports = []
+    try:
+        sortie = executer_adb("mdns", "services", text=True,
+                              check=False).stdout
+        ports = [int(p) for p in re.findall(
+            r"_adb-tls-connect\._tcp\.?\s+[\w.:\[\]-]+:(\d+)", sortie)]
+    except subprocess.SubprocessError:
+        pass
+    if not ports:
+        ports = ports_locaux_ouverts()
+    # Ni le port fixe ni le serveur ADB
+    return [p for p in dict.fromkeys(ports)
+            if p != config.PORT_FIXE_ADB and p != 5037]
+
+
+def ports_locaux_ouverts(debut=30000, fin=65535):
+    """Ports TCP ouverts sur le téléphone (le Débogage sans fil est dans
+    cette plage). Quelques secondes : un port fermé répond tout de suite."""
+    def ouvert(port):
+        with socket.socket() as s:
+            s.settimeout(0.2)
+            return s.connect_ex(("127.0.0.1", port)) == 0
+
+    ports = range(debut, fin + 1)
+    with ThreadPoolExecutor(max_workers=200) as pool:
+        return [p for p, ok in zip(ports, pool.map(ouvert, ports)) if ok]
+
+
+def rouvrir_port_fixe(device_id):
+    """Se connecte au nouveau port du Débogage sans fil puis rouvre le port
+    fixe (adb tcpip), comme lancer.sh au démarrage. Le téléphone est déjà
+    associé : pas besoin de code."""
+    for port in ports_debogage_sans_fil():
+        adresse = f"localhost:{port}"
+        executer_adb("connect", adresse, check=False)
+        if not telephone_joignable(adresse):
+            executer_adb("disconnect", adresse, check=False)
+            continue
+        print(f"🔑 Débogage sans fil trouvé sur le port {port} : "
+              f"réouverture du port {config.PORT_FIXE_ADB}...")
+        executer_adb("-s", adresse, "tcpip", str(config.PORT_FIXE_ADB),
+                     check=False)
+        for _ in range(5):
+            time.sleep(2)
+            executer_adb("connect", device_id, check=False)
+            if telephone_joignable(device_id):
+                return True
+        return False
+    return False
 
 
 def choisir_telephone(argument=None):

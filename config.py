@@ -38,6 +38,9 @@ ECHECS_LIKE_AVANT_RELANCE = 2
 ATTENTE_RECONNEXION = 10
 # Durée max d'une commande ADB (évite que le bot reste figé)
 TIMEOUT_ADB = 30
+# Port fixe ouvert par lancer.sh (adb tcpip) ; rouvert tout seul si le
+# Wi-Fi a été coupé puis reconnecté
+PORT_FIXE_ADB = 5555
 
 # Téléphones connus. Options possibles par téléphone :
 #   "id"             : identifiant ADB (voir `adb devices`)  — obligatoire
