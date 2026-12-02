@@ -79,6 +79,11 @@ def _duree(secondes):
     return f"{heures} h {minutes:02d} min"
 
 
+def duree_marche():
+    """Secondes depuis le lancement du bot."""
+    return time.monotonic() - _debut
+
+
 def publication(resultat):
     """Une ligne par publication : « ⬇️  Scroll → résultat »."""
     info(f"⬇️  Scroll → {resultat}")

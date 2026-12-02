@@ -15,6 +15,7 @@ from PIL import Image
 import affichage
 import config
 import licence
+import suivi
 from affichage import info, journal
 
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
@@ -217,6 +218,7 @@ def attendre_telephone(device_id):
             pass
         if telephone_joignable(device_id):
             journal("Téléphone reconnecté")
+            suivi.signaler("marche")
             if pause_annoncee:
                 info("▶️  Débogage sans fil retrouvé, le bot reprend." if local
                      else "▶️  Téléphone retrouvé, le bot reprend.")
@@ -229,6 +231,8 @@ def attendre_telephone(device_id):
                  "développeurs > Débogage sans fil" if local else
                  "⏸️  Le bot est en pause : le téléphone ne répond plus.\n"
                  "    → Vérifie le câble USB ou le Wi-Fi.")
+            suivi.signaler("pause", "Débogage sans fil éteint" if local
+                           else "téléphone injoignable")
             pause_annoncee = True
         tentative += 1
         time.sleep(config.ATTENTE_RECONNEXION)
@@ -409,6 +413,7 @@ def ouvrir_afree(tel, package, message_pret="✅ Afree est prête"):
             "-c", "android.intent.category.LAUNCHER", "1")
     time.sleep(5)
     info(message_pret)
+    suivi.signaler("marche")
 
 
 def relancer_afree(tel, package, raison="🔄 Afree redémarre..."):
@@ -420,6 +425,7 @@ def relancer_afree(tel, package, raison="🔄 Afree redémarre..."):
     """
     journal(f"Relance de {package}")
     info(raison)
+    suivi.signaler("pause", "Afree redémarre")
     tel.adb("shell", "am", "force-stop", package)
     time.sleep(2)
     ouvrir_afree(tel, package, "✅ Afree est prête, le bot reprend")
@@ -446,6 +452,7 @@ def lancer(device_id, relancer_apres=None, debug_coeur=False,
     """
     like_x, like_y = like
     abonnement = licence.Licence.demarrer()
+    suivi.demarrer(abonnement.token)
 
     # Téléphone : on attend qu'il réponde s'il est déconnecté
     while True:
@@ -489,10 +496,11 @@ def lancer(device_id, relancer_apres=None, debug_coeur=False,
 
     deja_likees = 0  # d'affilée
     echecs_like = 0  # publications d'affilée où le like n'a pas pris
+    suivi.signaler("marche")
     try:
         while True:
             if not abonnement.encore_valide():
-                affichage.arret()
+                arreter_bot("abonnement expiré")
                 break
             try:
                 debut = time.monotonic()
@@ -544,7 +552,13 @@ def lancer(device_id, relancer_apres=None, debug_coeur=False,
                     # Erreur passagère (capture ratée...) : on réessaie
                     time.sleep(5)
     except KeyboardInterrupt:
-        affichage.arret()
+        arreter_bot()
+
+
+def arreter_bot(raison=""):
+    """Message de fin dans Termux, et prévient le serveur de suivi."""
+    affichage.arret()
+    suivi.arreter(raison)
 
 
 def lancer_sans_arret(device_id, **options):
@@ -557,16 +571,17 @@ def lancer_sans_arret(device_id, **options):
             lancer(device_id, **options)
             return
         except KeyboardInterrupt:
-            affichage.arret()
+            arreter_bot()
             return
         except Exception:  # noqa: BLE001 - le bot ne doit pas mourir
             affichage.journal_exception("Erreur inattendue")
             info(f"⚠️  Un problème inattendu est survenu. Le bot redémarre "
                  f"dans {config.ATTENTE_RECONNEXION} secondes...")
+            suivi.signaler("pause", "redémarrage après une erreur")
             try:
                 time.sleep(config.ATTENTE_RECONNEXION)
             except KeyboardInterrupt:
-                affichage.arret()
+                arreter_bot()
                 return
 
 

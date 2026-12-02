@@ -47,6 +47,14 @@
     .badge.bientot { background:#fef3c7; color:var(--alerte); }
     .badge.expire { background:#fee2e2; color:var(--erreur); }
     .badge.suspendu { background:#e5e7eb; color:var(--gris); }
+    .badge.bot-marche { background:#dcfce7; color:var(--ok); }
+    .badge.bot-pause { background:#fef3c7; color:var(--alerte); }
+    .badge.bot-silence { background:#fee2e2; color:var(--erreur); }
+    .badge.bot-arrete, .badge.bot-aucun { background:#e5e7eb; color:var(--gris); }
+    .badge.bot-marche::before { content:"🟢 "; }
+    .badge.bot-pause::before { content:"🟠 "; }
+    .badge.bot-silence::before { content:"🔴 "; }
+    .badge.bot-arrete::before { content:"⚪ "; }
     .doux { color:var(--doux); font-size:13px; }
     input.jours { width:64px; }
     @media (max-width:760px) {
