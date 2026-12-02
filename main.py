@@ -6,6 +6,7 @@ import struct
 import subprocess
 import sys
 import time
+import traceback
 from io import BytesIO
 
 from PIL import Image
@@ -15,6 +16,24 @@ import licence
 
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 EST_TERMUX = "TERMUX_VERSION" in os.environ
+
+# Erreurs « téléphone injoignable / commande ratée » : le bot se répare
+ERREURS_ADB = (subprocess.SubprocessError, RuntimeError, OSError)
+
+
+def executer_adb(*args, text=False, check=True):
+    """Lance une commande ADB, avec une durée max pour ne jamais rester figé."""
+    try:
+        return subprocess.run(
+            [config.ADB_PATH, *args],
+            capture_output=True,
+            text=text,
+            check=check,
+            timeout=config.TIMEOUT_ADB,
+        )
+    except FileNotFoundError:
+        raise SystemExit(f"ADB introuvable ({config.ADB_PATH}) : "
+                         "vérifie ADB_PATH dans config.py.")
 
 
 class Telephone:
@@ -28,12 +47,7 @@ class Telephone:
         self._brut = self._calibrer_capture_brute()
 
     def adb(self, *args, text=False):
-        return subprocess.run(
-            [config.ADB_PATH, "-s", self.device_id, *args],
-            capture_output=True,
-            text=text,
-            check=True,
-        )
+        return executer_adb("-s", self.device_id, *args, text=text)
 
     def _lire_resolution(self):
         sortie = self.adb("shell", "wm", "size", text=True).stdout
@@ -84,7 +98,7 @@ class Telephone:
         """
         try:
             donnees = self.adb("exec-out", "screencap").stdout
-        except (subprocess.CalledProcessError, OSError):
+        except (subprocess.SubprocessError, OSError):
             return None
         if len(donnees) < 16:
             return None
@@ -151,10 +165,38 @@ class Telephone:
 
 def appareils_connectes():
     """Liste les identifiants ADB des téléphones connectés et autorisés."""
-    sortie = subprocess.run([config.ADB_PATH, "devices"], capture_output=True,
-                            text=True, check=True).stdout
+    sortie = executer_adb("devices", text=True).stdout
     return [ligne.split("\t")[0] for ligne in sortie.splitlines()[1:]
             if ligne.endswith("\tdevice")]
+
+
+def telephone_joignable(device_id):
+    try:
+        return device_id in appareils_connectes()
+    except ERREURS_ADB:
+        return False
+
+
+def attendre_telephone(device_id):
+    """Bloque jusqu'à ce que le téléphone réponde de nouveau à ADB.
+
+    Retourne True s'il a fallu se reconnecter.
+    """
+    if telephone_joignable(device_id):
+        return False
+    print("🔌 Téléphone injoignable par ADB : reconnexion...")
+    while True:
+        try:
+            executer_adb("start-server", check=False)
+            if ":" in device_id:  # connecté par le réseau (ex. localhost:5555)
+                executer_adb("disconnect", device_id, check=False)
+                executer_adb("connect", device_id, check=False)
+        except subprocess.SubprocessError:
+            pass
+        if telephone_joignable(device_id):
+            print("✅ Téléphone reconnecté.")
+            return True
+        time.sleep(config.ATTENTE_RECONNEXION)
 
 
 def choisir_telephone(argument=None):
@@ -215,6 +257,20 @@ def confirmer_like(tel, x_pct, y_pct):
             return False
 
 
+def liker(tel, x_pct, y_pct):
+    """Clique sur le cœur et vérifie ; retourne True si le like est pris.
+
+    Le tap peut être perdu si la publication bougeait encore : on réessaie
+    config.ESSAIS_LIKE fois.
+    """
+    for essai in range(1 + config.ESSAIS_LIKE):
+        tel.cliquer(x_pct, y_pct)
+        if confirmer_like(tel, x_pct, y_pct):
+            return True
+        print(f"⚠️ Like non pris en compte (essai {essai + 1})")
+    return False
+
+
 def ouvrir_afree(tel, package):
     """Ouvre Afree (ou la ramène au premier plan) via ADB."""
     tel.adb("shell", "monkey", "-p", package,
@@ -234,6 +290,16 @@ def relancer_afree(tel, package):
     ouvrir_afree(tel, package)
 
 
+def retablir_afree(tel, package):
+    """Remet Afree en état de marche : attend Internet, puis la relance."""
+    licence.attendre_internet()
+    if package:
+        relancer_afree(tel, package)
+    else:
+        print("⚠️ Paquet d'Afree inconnu : relance impossible. "
+              "Renseigne PACKAGE_AFREE dans config.py.")
+
+
 def lancer(device_id, relancer_apres=None, debug_coeur=False,
            like=(config.LIKE_X, config.LIKE_Y)):
     """Boucle principale : scroll, détection du like, clic si besoin.
@@ -245,7 +311,16 @@ def lancer(device_id, relancer_apres=None, debug_coeur=False,
     """
     like_x, like_y = like
     abonnement = licence.Licence.demarrer()
-    tel = Telephone(device_id)
+
+    # Téléphone : on attend qu'il réponde s'il est déconnecté
+    while True:
+        try:
+            tel = Telephone(device_id)
+            break
+        except ERREURS_ADB as e:
+            print(f"Erreur : {e}")
+            attendre_telephone(device_id)
+            time.sleep(config.ATTENTE_RECONNEXION)
     print(f"Téléphone {device_id} : {tel.largeur}x{tel.hauteur}")
 
     # Afree : config, sinon recherche dans les applis installées
@@ -260,20 +335,21 @@ def lancer(device_id, relancer_apres=None, debug_coeur=False,
             print(f"Ouvre Afree : démarrage dans {config.DELAI_TERMUX} s...")
             time.sleep(config.DELAI_TERMUX)
 
-    if relancer_apres:
-        if not package:
-            package = tel.app_au_premier_plan()
-            if package == "com.termux":  # Afree n'a pas été ouverte à temps
-                package = None
-        if package:
-            print(f"Appli relancée en cas de blocage : {package}")
-        else:
-            print("⚠️ Appli au premier plan introuvable : relance désactivée."
-                  " Renseigne PACKAGE_AFREE dans config.py.")
-            relancer_apres = None
+    # Le paquet sert à relancer Afree en cas de blocage
+    if not package:
+        package = tel.app_au_premier_plan()
+        if package == "com.termux":  # Afree n'a pas été ouverte à temps
+            package = None
+    if package:
+        print(f"Appli relancée en cas de blocage : {package}")
+    else:
+        print("⚠️ Appli au premier plan introuvable : relance désactivée."
+              " Renseigne PACKAGE_AFREE dans config.py.")
+        relancer_apres = None
 
     likes = 0
     deja_likees = 0  # d'affilée
+    echecs_like = 0  # publications d'affilée où le like n'a pas pris
     try:
         while True:
             if not abonnement.encore_valide():
@@ -292,26 +368,60 @@ def lancer(device_id, relancer_apres=None, debug_coeur=False,
                     if relancer_apres and deja_likees >= relancer_apres:
                         relancer_afree(tel, package)
                         deja_likees = 0
+                elif liker(tel, like_x, like_y):
+                    likes += 1
+                    deja_likees = 0
+                    echecs_like = 0
+                    print(f"♡ → ❤️ Like n°{likes}")
                 else:
-                    # Clic puis vérification : le tap peut être perdu si
-                    # la publication bougeait encore.
-                    for essai in range(1 + config.ESSAIS_LIKE):
-                        tel.cliquer(like_x, like_y)
-                        if confirmer_like(tel, like_x, like_y):
-                            likes += 1
-                            deja_likees = 0
-                            print(f"♡ → ❤️ Like n°{likes}")
-                            break
-                        print(f"⚠️ Like non pris en compte "
-                              f"(essai {essai + 1})")
+                    # Afree est sans doute bloquée (pas d'Internet, écran
+                    # d'erreur, fenêtre surgissante...) : on la relance.
+                    echecs_like += 1
+                    print(f"❌ Like impossible ({echecs_like} publication(s)"
+                          " d'affilée)")
+                    if (echecs_like >= config.ECHECS_LIKE_AVANT_RELANCE
+                            or not licence.internet_ok()):
+                        retablir_afree(tel, package)
+                        echecs_like = 0
+                        deja_likees = 0
                 print(f"⏱ {time.monotonic() - debut:.1f} s")
 
-            except (subprocess.CalledProcessError, RuntimeError, OSError) as e:
-                # Téléphone déconnecté, capture ratée... on réessaie.
-                print(f"Erreur : {e} → nouvel essai dans 5 s...")
-                time.sleep(5)
+            except ERREURS_ADB as e:
+                print(f"Erreur : {e}")
+                if attendre_telephone(device_id):
+                    # Reconnecté : Afree a pu se bloquer entre-temps
+                    try:
+                        retablir_afree(tel, package)
+                    except ERREURS_ADB as e2:
+                        print(f"Erreur : {e2}")
+                else:
+                    # Erreur passagère (capture ratée...) : on réessaie
+                    time.sleep(5)
     except KeyboardInterrupt:
         print(f"\nArrêt demandé. Total de likes : {likes}")
+
+
+def lancer_sans_arret(device_id, **options):
+    """Lance le bot et le redémarre tout seul après une erreur imprévue.
+
+    S'arrête seulement sur Ctrl+C ou si l'abonnement n'est plus valide.
+    """
+    while True:
+        try:
+            lancer(device_id, **options)
+            return
+        except KeyboardInterrupt:
+            print("\nArrêt demandé.")
+            return
+        except Exception as e:  # noqa: BLE001 - le bot ne doit pas mourir
+            traceback.print_exc()
+            print(f"💥 Erreur inattendue : {e} → redémarrage du bot dans "
+                  f"{config.ATTENTE_RECONNEXION} s...")
+            try:
+                time.sleep(config.ATTENTE_RECONNEXION)
+            except KeyboardInterrupt:
+                print("\nArrêt demandé.")
+                return
 
 
 if __name__ == "__main__":
@@ -320,4 +430,4 @@ if __name__ == "__main__":
     # python main.py <id ADB>   → n'importe quel téléphone
     device_id, options = choisir_telephone(sys.argv[1] if len(sys.argv) > 1
                                            else None)
-    lancer(device_id, **options)
+    lancer_sans_arret(device_id, **options)

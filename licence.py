@@ -2,8 +2,10 @@
 
 import json
 import os
+import socket
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 import config
@@ -27,6 +29,27 @@ def interroger(token):
             return json.loads(reponse.read().decode())
         except ValueError as e:
             raise OSError(f"Réponse du serveur illisible : {e}") from e
+
+
+def internet_ok():
+    """True si le serveur d'abonnements est joignable (Internet présent)."""
+    hote = urllib.parse.urlparse(config.SERVEUR_LICENCE).hostname
+    try:
+        socket.create_connection((hote, 443), timeout=5).close()
+        return True
+    except OSError:
+        return False
+
+
+def attendre_internet():
+    """Bloque jusqu'au retour d'Internet. Retourne True s'il a fallu attendre."""
+    if internet_ok():
+        return False
+    print("📡 Pas d'Internet : le bot attend le retour de la connexion...")
+    while not internet_ok():
+        time.sleep(config.ATTENTE_RECONNEXION)
+    print("📡 Internet rétabli.")
+    return True
 
 
 def _lire_token():
@@ -58,22 +81,28 @@ class Licence:
     def demarrer(cls):
         """Vérifie l'abonnement au lancement ; demande le token si besoin.
 
+        Sans Internet (ou serveur indisponible), attend au lieu de quitter.
         Arrête le programme (SystemExit) si aucun token valide n'est fourni.
         """
         if "TON-PROJET" in config.SERVEUR_LICENCE:
             raise SystemExit("Renseigne SERVEUR_LICENCE dans config.py.")
 
-        for _ in range(ESSAIS):
-            token = _lire_token()
+        token = _lire_token()
+        refus = 0
+        while refus < ESSAIS:
             if not token:
                 token = input("Colle ton token d'abonnement : ").strip()
                 if not token:
+                    refus += 1
                     continue
             try:
                 rep = interroger(token)
             except OSError as e:
-                raise SystemExit(f"❌ Serveur d'abonnement injoignable ({e}).\n"
-                                 "Vérifie ta connexion Internet.")
+                print(f"⚠️ Serveur d'abonnement injoignable ({e}). "
+                      f"Nouvel essai dans {config.ATTENTE_RECONNEXION} s...")
+                attendre_internet()
+                time.sleep(config.ATTENTE_RECONNEXION)
+                continue
             if rep.get("valide"):
                 _enregistrer_token(token)
                 print(f"✅ Abonnement valide jusqu'au {rep.get('expire_le')}"
@@ -81,6 +110,8 @@ class Licence:
                 return cls(token)
             _oublier_token()
             print(f"❌ {rep.get('raison', 'Token refusé')}")
+            token = None
+            refus += 1
         raise SystemExit("Aucun abonnement valide. Contacte l'administrateur.")
 
     def encore_valide(self):

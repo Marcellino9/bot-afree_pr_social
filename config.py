@@ -31,6 +31,14 @@ CONFIRMATION_MAX = 1.0
 # Nombre de publications déjà likées d'affilée avant de relancer Afree
 MAX_DEJA_LIKEES = 30
 
+# Auto-réparation : le bot se remet en marche tout seul
+# Publications d'affilée où le like ne passe pas avant de relancer Afree
+ECHECS_LIKE_AVANT_RELANCE = 2
+# Secondes entre deux tentatives quand Internet ou le téléphone est coupé
+ATTENTE_RECONNEXION = 10
+# Durée max d'une commande ADB (évite que le bot reste figé)
+TIMEOUT_ADB = 30
+
 # Téléphones connus. Options possibles par téléphone :
 #   "id"             : identifiant ADB (voir `adb devices`)  — obligatoire
 #   "relancer_apres" : nb de déjà likées d'affilée avant relance (None = jamais)
