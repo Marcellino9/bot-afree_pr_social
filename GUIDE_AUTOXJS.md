@@ -13,7 +13,7 @@ Fonctionne en **données mobiles**, sans root, sur Android 7 ou plus récent.
 
 2. **Télécharger le bot** : ouvrir ce lien dans le navigateur du téléphone et
    enregistrer le fichier (menu ⋮ > Télécharger) :
-   https://raw.githubusercontent.com/Marcellino9/bot-afree_pr_social/main/autoxjs/bot_afree.js
+   https://raw.githubusercontent.com/Antsatianafifa/dona-kely/main/autoxjs/bot_afree.js
    Puis le mettre dans le dossier de scripts d'AutoX.js (chemin indiqué dans
    AutoX.js > Paramètres), ou l'ouvrir depuis « Téléchargements » avec **AutoX.js**.
    Pour une mise à jour : retélécharger le fichier et remplacer l'ancien.

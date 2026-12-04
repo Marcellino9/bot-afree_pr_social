@@ -5,12 +5,15 @@
 cd "$(dirname "$(readlink -f "$0")")" || exit 1
 ADRESSE="localhost:5555"
 
-# Mise à jour automatique si le bot a été installé avec « git clone »
+# Mise à jour auto (installé par git clone) : fetch + reset, car dona-kely est recréé à chaque push -f
 if [ -d .git ]; then
-    if git pull --ff-only -q 2>/dev/null; then
+    BRANCHE="$(git rev-parse --abbrev-ref HEAD 2>/dev/null)"  # main pour les clients ; autre branche pour un test
+    [ -z "$BRANCHE" ] || [ "$BRANCHE" = "HEAD" ] && BRANCHE=main
+    if git fetch -q origin "$BRANCHE" 2>/dev/null \
+            && git reset -q --hard FETCH_HEAD 2>/dev/null; then
         echo "Bot à jour."
     else
-        echo "⚠️ Mise à jour impossible (pas d'Internet ou fichiers modifiés) :"
+        echo "⚠️ Mise à jour impossible (pas d'Internet ?) :"
         echo "   la version actuelle est utilisée."
     fi
 fi
