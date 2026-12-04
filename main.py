@@ -8,6 +8,7 @@ import struct
 import subprocess
 import sys
 import time
+import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 
@@ -113,12 +114,13 @@ class Telephone:
                 return largeur, hauteur, entete
         return None
 
-    def capture_zone(self, x_pct, y_pct, rayon_pct):
-        """Retourne la zone autour de (x %, y %) en ne transférant que les lignes utiles."""
+    def capture_zone(self, boite):
+        """Retourne la zone boite (gauche, haut, droite, bas en %) en ne transférant que les lignes utiles."""
+        gauche, haut, droite, bas = boite
         if self._brut:
             largeur, hauteur, entete = self._brut
-            y1 = max(0, round(hauteur * (y_pct - rayon_pct) / 100))
-            y2 = min(hauteur, round(hauteur * (y_pct + rayon_pct) / 100))
+            y1 = max(0, round(hauteur * haut / 100))
+            y2 = min(hauteur, round(hauteur * bas / 100))
             debut = entete + y1 * largeur * 4
             taille = (y2 - y1) * largeur * 4
             donnees = self.adb(
@@ -126,8 +128,8 @@ class Telephone:
                 f"screencap | tail -c +{debut + 1} | head -c {taille}").stdout
             if len(donnees) == taille:
                 bande = Image.frombytes("RGBA", (largeur, y2 - y1), donnees)
-                x1 = max(0, round(largeur * (x_pct - rayon_pct) / 100))
-                x2 = min(largeur, round(largeur * (x_pct + rayon_pct) / 100))
+                x1 = max(0, round(largeur * gauche / 100))
+                x2 = min(largeur, round(largeur * droite / 100))
                 return bande.crop((x1, 0, x2, y2 - y1)).convert("RGB")
             journal("Capture rapide impossible : passage en capture PNG.")
             self._brut = None
@@ -135,11 +137,20 @@ class Telephone:
         image = self.capture()
         largeur, hauteur = image.size
         return image.crop((
-            round(largeur * (x_pct - rayon_pct) / 100),
-            round(hauteur * (y_pct - rayon_pct) / 100),
-            round(largeur * (x_pct + rayon_pct) / 100),
-            round(hauteur * (y_pct + rayon_pct) / 100),
+            round(largeur * gauche / 100), round(hauteur * haut / 100),
+            round(largeur * droite / 100), round(hauteur * bas / 100),
         ))
+
+    def lire_ecran(self):
+        """Retourne la description de l'écran (XML d'uiautomator), ou None si Android n'y arrive pas."""
+        fichier = "/data/local/tmp/bot_afree_ui.xml"
+        sortie = self.adb("shell", "uiautomator", "dump", fichier, text=True).stdout
+        if "dumped" not in sortie.lower():  # ex. « could not get idle state »
+            journal(f"Lecture de l'écran impossible : {sortie.strip()}")
+            return None
+        xml = self.adb("exec-out", "cat", fichier, text=True).stdout
+        self.adb("shell", "rm", "-f", fichier)
+        return xml
 
     def app_au_premier_plan(self):
         """Retourne le paquet de l'appli affichée (ou None)."""
@@ -331,7 +342,78 @@ def choisir_telephone(argument=None):
     return argument, {"relancer_apres": config.MAX_DEJA_LIKEES}
 
 
-RAYON_COEUR = 2.5  # demi-taille de la zone analysée autour du cœur, en %
+PART_ZONE_COEUR = 0.5  # zone analysée pour l'orange : le centre du rond du cœur (50 % de sa taille)
+
+
+def sous_boite(boite, part):
+    """Boîte de même centre que boite (gauche, haut, droite, bas), réduite à part de sa taille."""
+    gauche, haut, droite, bas = boite
+    cx, cy = (gauche + droite) / 2, (haut + bas) / 2
+    dx, dy = (droite - gauche) * part / 2, (bas - haut) * part / 2
+    return cx - dx, cy - dy, cx + dx, cy + dy
+
+
+def point_dans(boite, part):
+    """Point au hasard dans la partie centrale (part de la taille) de boite : le clic reste dans le bouton."""
+    gauche, haut, droite, bas = sous_boite(boite, part)
+    return random.uniform(gauche, droite), random.uniform(haut, bas)
+
+
+def trouver_boutons(xml, largeur, hauteur):
+    """Cherche le cœur et le bouton actualiser dans la description de l'écran ; boîtes en %."""
+    try:
+        noeuds = list(ET.fromstring(xml).iter("node"))
+    except ET.ParseError as e:
+        journal(f"Description de l'écran illisible : {e}")
+        return {}
+
+    def boite(noeud):
+        m = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", noeud.get("bounds", ""))
+        return tuple(int(v) for v in m.groups()) if m else None
+
+    def en_pct(b):
+        return (b[0] / largeur * 100, b[1] / hauteur * 100, b[2] / largeur * 100, b[3] / hauteur * 100)
+
+    cliquables = [(n, boite(n)) for n in noeuds if n.get("clickable") == "true" and boite(n)]
+    trouves = {}
+
+    # Cœur : le plus haut des boutons « , nombre » de la colonne de droite (commentaires = le suivant)
+    coeurs = [b for n, b in cliquables
+              if re.fullmatch(r",\s*[\d\s.,]*[kKmM]?", n.get("content-desc", ""))
+              and b[0] > largeur * 0.7]
+    if coeurs:
+        x1, y1, x2, _ = min(coeurs, key=lambda b: b[1])
+        trouves["like"] = en_pct((x1, y1, x2, y1 + (x2 - x1)))  # le rond, sans le compteur dessous
+
+    # Actualiser : par son nom, sinon le bouton du coin en haut à droite
+    noms = config.NOMS_BOUTON_ACTUALISER
+    actualiser = [b for n, b in cliquables if n.get("content-desc", "").strip().lower() in noms]
+    if not actualiser:
+        actualiser = [b for n, b in cliquables if n.get("class") == "android.widget.Button"
+                      and b[0] > largeur * 0.7 and b[3] < hauteur * 0.2]
+    if actualiser:
+        trouves["actualiser"] = en_pct(min(actualiser, key=lambda b: b[1]))
+    return trouves
+
+
+def lire_positions(tel, boutons):
+    """Lit les positions du cœur et du bouton actualiser dans Afree ; garde boutons (config) en secours."""
+    for essai in range(config.ESSAIS_LECTURE_ECRAN):
+        try:
+            xml = tel.lire_ecran()
+        except ERREURS_ADB as e:
+            journal(f"Lecture de l'écran impossible : {e}")
+            xml = None
+        trouves = trouver_boutons(xml, tel.largeur, tel.hauteur) if xml else {}
+        if len(trouves) == len(boutons):
+            break
+        time.sleep(2)
+    for nom in boutons:
+        if nom in trouves:
+            journal(f"Bouton {nom} trouvé : " + ", ".join(f"{v:.1f}" for v in trouves[nom]))
+        else:
+            journal(f"Bouton {nom} non trouvé : position de config.py utilisée")
+    return {**boutons, **trouves}
 
 
 def au_hasard(bornes):
@@ -398,28 +480,38 @@ def detecter_like(zone, seuil=20, debug_path=None):
     return pourcentage >= seuil
 
 
-def confirmer_like(tel, x_pct, y_pct):
+def coeur_orange(tel, coeur, debug_path=None):
+    """True si le cœur (boîte en %) est orange : publication déjà likée."""
+    zone = tel.capture_zone(sous_boite(coeur, PART_ZONE_COEUR))
+    return detecter_like(zone, debug_path=debug_path)
+
+
+def confirmer_like(tel, coeur):
     """Après un clic : True dès que le cœur est orange, revérifié jusqu'à CONFIRMATION_MAX s."""
     time.sleep(config.PAUSE_APRES_LIKE)
     limite = time.monotonic() + config.CONFIRMATION_MAX
     while True:
-        if detecter_like(tel.capture_zone(x_pct, y_pct, RAYON_COEUR)):
+        if coeur_orange(tel, coeur):
             return True
         if time.monotonic() >= limite:
             return False
 
 
-def liker(tel, x_pct, y_pct, decalage=0):
-    """Clique sur le cœur (décalé au hasard de decalage %), réessaie ; True si le like est pris."""
-    d = decalage
+def liker(tel, coeur, part_clic):
+    """Clique au hasard dans le cœur (part_clic de sa taille), réessaie ; True si le like est pris."""
     for essai in range(1 + config.ESSAIS_LIKE):
-        # Jamais deux fois exactement au même pixel
-        tel.cliquer(x_pct + random.uniform(-d, d),
-                    y_pct + random.uniform(-d, d))
-        if confirmer_like(tel, x_pct, y_pct):
+        tel.cliquer(*point_dans(coeur, part_clic))
+        if confirmer_like(tel, coeur):
             return True
         journal(f"Like non pris en compte (essai {essai + 1})")
     return False
+
+
+def actualiser_fil(tel, bouton):
+    """Clique sur le bouton actualiser d'Afree puis laisse charger les nouvelles vidéos."""
+    info("🔄 Que des publications déjà likées : actualisation du fil...")
+    tel.cliquer(*point_dans(bouton, config.PART_CLIC_ACTUALISER))
+    time.sleep(au_hasard(config.ATTENTE_ACTUALISATION))
 
 
 def ouvrir_afree(tel, package, message_pret="✅ Afree est prête"):
@@ -485,20 +577,17 @@ def pause_afree_fermee(tel, package):
     ouvrir_afree(tel, package, "✅ Afree est prête, le bot reprend")
 
 
-def fil_deja_like(tel, package):
-    """Trop de publications déjà likées : pause Afree fermée ou redémarrage, au hasard."""
-    if random.random() < config.CHANCE_PAUSE_AFREE_FERMEE:
+def fil_deja_like(tel, package, bouton_actualiser):
+    """Trop de publications déjà likées : pause Afree fermée ou actualisation du fil, au hasard."""
+    if package and random.random() < config.CHANCE_PAUSE_AFREE_FERMEE:
         pause_afree_fermee(tel, package)
     else:
-        relancer_afree(tel, package,
-                       "🔄 Que des publications déjà likées : Afree "
-                       "redémarre pour en charger de nouvelles...")
+        actualiser_fil(tel, bouton_actualiser)
 
 
 def lancer(device_id, relancer_apres=None, debug_coeur=False,
-           like=(config.LIKE_X, config.LIKE_Y)):
+           like=config.BOUTON_LIKE, actualiser=config.BOUTON_ACTUALISER):
     """Boucle principale : scroll, détection du like, clic (options : voir config.TELEPHONES)."""
-    like_x, like_y = like
     abonnement = licence.Licence.demarrer()
     suivi.demarrer(abonnement.token)
 
@@ -540,7 +629,10 @@ def lancer(device_id, relancer_apres=None, debug_coeur=False,
                 "(renseigner PACKAGE_AFREE dans config.py)")
         info("⚠️  Afree introuvable : le bot ne pourra pas la redémarrer si "
              "elle se bloque.")
-        relancer_apres = None
+
+    # Positions du cœur et du bouton actualiser, lues dans Afree (config.py en secours)
+    boutons = lire_positions(tel, {"like": like, "actualiser": actualiser})
+    coeur = boutons["like"]
 
     deja_likees = 0  # d'affilée
     echecs_like = 0  # publications d'affilée où le like n'a pas pris
@@ -566,17 +658,16 @@ def lancer(device_id, relancer_apres=None, debug_coeur=False,
                     time.sleep(lecture)
                 debug_path = "debug_coeur.png" if debug_coeur else None
 
-                if detecter_like(tel.capture_zone(like_x, like_y, RAYON_COEUR),
-                                 debug_path=debug_path):
+                if coeur_orange(tel, coeur, debug_path):
                     deja_likees += 1
                     journal(f"Déjà likée ({deja_likees} d'affilée, "
                             f"seuil {seuil_deja_likees})")
                     affichage.publication("☑️  Déjà likée")
                     if seuil_deja_likees and deja_likees >= seuil_deja_likees:
-                        fil_deja_like(tel, package)
+                        fil_deja_like(tel, package, boutons["actualiser"])
                         deja_likees = 0
                         seuil_deja_likees = entier_au_hasard(relancer_apres)
-                elif liker(tel, like_x, like_y, rythme["decalage_clic"]):
+                elif liker(tel, coeur, rythme["part_clic"]):
                     affichage.ajouter_like()
                     deja_likees = 0
                     echecs_like = 0
