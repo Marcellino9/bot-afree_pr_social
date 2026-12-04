@@ -3,3 +3,4 @@ __pycache__/
 debug_*.png
 serveur/*.db
 bot.log*
+ecran_sans_bouton.xml

@@ -18,12 +18,22 @@ PACKAGE_AFREE = None
 BOUTON_LIKE = (85.7, 48.2, 96.9, 53.3)        # rond du cœur, mesuré sur un écran 1080x2400
 BOUTON_ACTUALISER = (85.7, 5.8, 95.9, 10.3)   # bouton actualiser, même écran
 NOMS_BOUTON_ACTUALISER = ("réessayer", "retry", "actualiser", "refresh", "recharger", "reload")
-ESSAIS_LECTURE_ECRAN = 3   # essais de lecture des positions au démarrage
+ESSAIS_LECTURE_ECRAN = 2   # essais de lecture des positions au démarrage
 
 # Vitesse du bot en secondes : trop bas, des likes sont manqués
 PAUSE_APRES_LIKE = 0.1     # attente avant de vérifier que le cœur est orange
 ESSAIS_LIKE = 3            # nouveaux clics si le like n'a pas été pris
 CONFIRMATION_MAX = 1.0     # temps max de revérification du cœur avant de recliquer
+
+# Détection du cœur orange (% de la zone du cœur)
+SEUIL_ORANGE = 20          # à partir de ce %, la publication est likée
+ORANGE_AMBIGU = (5, 25)    # entre ces %, le cœur est sans doute en pleine animation : nouvelle capture
+RECAPTURES_AMBIGU = 2      # nouvelles captures au plus pour une valeur ambiguë
+ATTENTE_RECAPTURE = 0.3    # secondes avant une nouvelle capture
+
+# Écran verrouillé ou éteint
+REVEIL_ECRAN = 30          # pendant la pause Afree fermée, l'écran est « touché » toutes les 30 s pour ne pas se verrouiller
+ATTENTE_DEVERROUILLAGE = 3 # secondes entre deux vérifications quand on attend le déverrouillage
 
 # ---- Comportement humain : chaque (min, max) est tiré au hasard à chaque fois ----
 

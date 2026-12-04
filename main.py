@@ -152,6 +152,15 @@ class Telephone:
         self.adb("shell", "rm", "-f", fichier)
         return xml
 
+    def ecran_verrouille(self):
+        """True si l'écran est éteint ou verrouillé (écran de verrouillage affiché)."""
+        alimentation = self.adb("shell", "dumpsys", "power", text=True).stdout
+        if re.search(r"mWakefulness=(Asleep|Dozing)", alimentation):
+            return True
+        fenetres = self.adb("shell", "dumpsys", "window", text=True).stdout
+        return bool(re.search(r"(mDreamingLockscreen|mShowingLockscreen|isStatusBarKeyguard|mKeyguardShowing)=true",
+                              fenetres))
+
     def app_au_premier_plan(self):
         """Retourne le paquet de l'appli affichée (ou None)."""
         sortie = self.adb("shell", "dumpsys", "window", text=True).stdout
@@ -254,13 +263,13 @@ def _termux_api(*commande):
         return False
 
 
-def notifier(titre, texte):
-    """Notification qui vibre ; appuyer dessus ouvre les options développeurs (Termux:API)."""
+def notifier(titre, texte, action=OUVRIR_OPTIONS_DEV):
+    """Notification qui vibre ; appuyer dessus lance action, par défaut les options développeurs (Termux:API)."""
     return _termux_api(
         "termux-notification", "--id", ID_NOTIFICATION,
         "--title", titre, "--content", texte,
         "--priority", "high", "--vibrate", "500,300,500", "--sound",
-        "--action", OUVRIR_OPTIONS_DEV)
+        *(("--action", action) if action else ()))
 
 
 def retirer_notification():
@@ -396,9 +405,15 @@ def trouver_boutons(xml, largeur, hauteur):
     return trouves
 
 
+FICHIER_ECRAN = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ecran_sans_bouton.xml")
+
+
 def lire_positions(tel, boutons):
     """Lit les positions du cœur et du bouton actualiser dans Afree ; garde boutons (config) en secours."""
+    xml = None
     for essai in range(config.ESSAIS_LECTURE_ECRAN):
+        if essai:
+            time.sleep(1)
         try:
             xml = tel.lire_ecran()
         except ERREURS_ADB as e:
@@ -407,12 +422,19 @@ def lire_positions(tel, boutons):
         trouves = trouver_boutons(xml, tel.largeur, tel.hauteur) if xml else {}
         if len(trouves) == len(boutons):
             break
-        time.sleep(2)
     for nom in boutons:
         if nom in trouves:
             journal(f"Bouton {nom} trouvé : " + ", ".join(f"{v:.1f}" for v in trouves[nom]))
         else:
             journal(f"Bouton {nom} non trouvé : position de config.py utilisée")
+    if xml and len(trouves) < len(boutons):
+        # Description de l'écran gardée pour comprendre pourquoi le bouton manque
+        try:
+            with open(FICHIER_ECRAN, "w", encoding="utf-8") as f:
+                f.write(xml)
+            journal(f"Description de l'écran enregistrée dans {FICHIER_ECRAN}")
+        except OSError as e:
+            journal(f"Description de l'écran non enregistrée : {e}")
     return {**boutons, **trouves}
 
 
@@ -464,8 +486,8 @@ def petite_pause():
     time.sleep(duree)
 
 
-def detecter_like(zone, seuil=20, debug_path=None):
-    """Retourne True si le cœur est orange dans l'image zone (publication déjà likée)."""
+def pourcentage_orange(zone, debug_path=None):
+    """Part (en %) de pixels orange dans l'image zone du cœur."""
     if debug_path:
         zone.save(debug_path)
 
@@ -477,13 +499,21 @@ def detecter_like(zone, seuil=20, debug_path=None):
     pourcentage = orange / (len(hsv) // 3) * 100
 
     journal(f"Pourcentage orange : {pourcentage:.2f}%")
-    return pourcentage >= seuil
+    return pourcentage
 
 
 def coeur_orange(tel, coeur, debug_path=None):
-    """True si le cœur (boîte en %) est orange : publication déjà likée."""
-    zone = tel.capture_zone(sous_boite(coeur, PART_ZONE_COEUR))
-    return detecter_like(zone, debug_path=debug_path)
+    """True si le cœur (boîte en %) est orange ; nouvelle capture si la valeur est ambiguë (animation)."""
+    bas, haut = config.ORANGE_AMBIGU
+    for essai in range(1 + config.RECAPTURES_AMBIGU):
+        if essai:
+            journal("Valeur ambiguë : nouvelle capture")
+            time.sleep(config.ATTENTE_RECAPTURE)
+        pourcentage = pourcentage_orange(
+            tel.capture_zone(sous_boite(coeur, PART_ZONE_COEUR)), debug_path)
+        if not bas < pourcentage < haut:
+            break
+    return pourcentage >= config.SEUIL_ORANGE
 
 
 def confirmer_like(tel, coeur):
@@ -544,6 +574,33 @@ def retablir_afree(tel, package, raison="🔄 Afree redémarre..."):
                 "(renseigner PACKAGE_AFREE dans config.py)")
 
 
+def attendre_deverrouillage(tel):
+    """Écran éteint ou verrouillé : le rallume, sinon attend qu'on le déverrouille ; True s'il l'était."""
+    if not tel.ecran_verrouille():
+        return False
+    journal("Écran éteint ou verrouillé")
+    tel.adb("shell", "input", "keyevent", "KEYCODE_WAKEUP")
+    tel.adb("shell", "wm", "dismiss-keyguard")  # suffit s'il n'y a pas de code
+    time.sleep(1)
+    if tel.ecran_verrouille():
+        info("🔒 Écran verrouillé : déverrouille le téléphone, le bot reprendra tout seul")
+        notifier("Bot Afree en pause", "Écran verrouillé : déverrouille le téléphone", action=None)
+        suivi.signaler("pause", "écran verrouillé")
+        while tel.ecran_verrouille():
+            time.sleep(config.ATTENTE_DEVERROUILLAGE)
+        retirer_notification()
+    journal("Écran déverrouillé")
+    return True
+
+
+def garder_ecran_allume(tel):
+    """Touche Maj envoyée au téléphone : compte comme une activité, l'écran ne se met pas en veille."""
+    try:
+        tel.adb("shell", "input", "keyevent", "KEYCODE_SHIFT_LEFT")
+    except ERREURS_ADB as e:
+        journal(f"Écran non réveillé : {e}")
+
+
 def pause_afree_fermee(tel, package):
     """Ferme Afree, attend 3 à 10 min en gardant l'écran allumé, puis la rouvre."""
     duree = au_hasard(config.DUREE_PAUSE_AFREE_FERMEE)
@@ -565,7 +622,13 @@ def pause_afree_fermee(tel, package):
     except ERREURS_ADB as e:
         journal(f"Écran non gardé allumé : {e}")
     try:
-        time.sleep(duree)
+        fin = time.monotonic() + duree
+        while True:
+            reste = fin - time.monotonic()
+            if reste <= 0:
+                break
+            time.sleep(min(reste, config.REVEIL_ECRAN))
+            garder_ecran_allume(tel)
     finally:
         if avant is not None:
             if not avant.isdigit():  # valeur illisible : 1 min par défaut
@@ -574,6 +637,7 @@ def pause_afree_fermee(tel, package):
                 tel.adb("shell", "settings", "put", *reglage, avant)
             except ERREURS_ADB as e:
                 journal(f"Réglage de l'écran non remis : {e}")
+    attendre_deverrouillage(tel)
     ouvrir_afree(tel, package, "✅ Afree est prête, le bot reprend")
 
 
@@ -634,6 +698,7 @@ def lancer(device_id, relancer_apres=None, debug_coeur=False,
     boutons = lire_positions(tel, {"like": like, "actualiser": actualiser})
     coeur = boutons["like"]
 
+    scroller_avant = False  # False : la publication à l'écran (haut du fil) n'a pas encore été vue
     deja_likees = 0  # d'affilée
     echecs_like = 0  # publications d'affilée où le like n'a pas pris
     humeur = Humeur()
@@ -649,7 +714,9 @@ def lancer(device_id, relancer_apres=None, debug_coeur=False,
             try:
                 debut = time.monotonic()
                 rythme = humeur.publication_suivante()
-                tel.scroller(rythme["scroll_ms"])
+                if scroller_avant:
+                    tel.scroller(rythme["scroll_ms"])
+                scroller_avant = True
                 time.sleep(court_le_plus_souvent(rythme["regard"]))
                 if random.random() < rythme["lecture"]:
                     # On s'attarde sur cette publication
@@ -665,6 +732,7 @@ def lancer(device_id, relancer_apres=None, debug_coeur=False,
                     affichage.publication("☑️  Déjà likée")
                     if seuil_deja_likees and deja_likees >= seuil_deja_likees:
                         fil_deja_like(tel, package, boutons["actualiser"])
+                        scroller_avant = False
                         deja_likees = 0
                         seuil_deja_likees = entier_au_hasard(relancer_apres)
                 elif liker(tel, coeur, rythme["part_clic"]):
@@ -676,6 +744,12 @@ def lancer(device_id, relancer_apres=None, debug_coeur=False,
                         petite_pause()
                         likes_avant_pause = entier_au_hasard(
                             config.LIKES_AVANT_PAUSE)
+                elif attendre_deverrouillage(tel):
+                    # Like raté car l'écran était verrouillé : Afree ramenée devant, même publication revue
+                    if package:
+                        ouvrir_afree(tel, package, "✅ Écran déverrouillé, le bot reprend")
+                    scroller_avant = False
+                    echecs_like = 0
                 else:
                     # Afree sans doute bloquée (pas d'Internet, fenêtre surgissante...) : on la relance
                     echecs_like += 1
@@ -687,6 +761,7 @@ def lancer(device_id, relancer_apres=None, debug_coeur=False,
                     if (echecs_like >= config.ECHECS_LIKE_AVANT_RELANCE
                             or not licence.internet_ok()):
                         retablir_afree(tel, package)
+                        scroller_avant = False
                         echecs_like = 0
                         deja_likees = 0
                 journal(f"Publication traitée en "
