@@ -1,12 +1,4 @@
-"""Messages pour l'utilisateur dans Termux ; détails techniques dans bot.log.
-
-Chaque message est une ligne précédée de l'heure, pour suivre le bot :
-    14:02:18  ⬇️  Scroll → ❤️  Like n°1
-
-- info()        : phrase simple affichée à l'écran (et notée dans bot.log)
-- journal()     : détail technique, seulement dans bot.log
-- publication() : une ligne par publication (« Scroll → résultat »)
-"""
+"""Messages Termux précédés de l'heure (info, publication) ; détails techniques dans bot.log (journal)."""
 
 import logging
 import os
@@ -40,8 +32,7 @@ likes = 0
 
 
 def _ecrire(texte):
-    """Affiche le texte précédé de l'heure ; les lignes suivantes d'un
-    message sur plusieurs lignes sont alignées sous la première."""
+    """Affiche le texte précédé de l'heure, lignes suivantes alignées sous la première."""
     heure = time.strftime("%H:%M:%S")
     marge = "\n" + " " * (len(heure) + 2)
     print(f"{heure}  {texte.replace(chr(10), marge)}", flush=True)

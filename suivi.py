@@ -1,10 +1,4 @@
-"""Suivi à distance : le bot donne de ses nouvelles au serveur d'abonnements.
-
-Envoie l'état (marche, pause, arret), le nombre de likes et la durée depuis
-le lancement : toutes les 5 minutes, et tout de suite quand l'état change.
-Les envois se font en arrière-plan : sans Internet, le bot continue de liker
-normalement.
-"""
+"""Suivi à distance : état, likes et durée envoyés au serveur en arrière-plan, toutes les 5 min."""
 
 import json
 import threading
@@ -73,8 +67,7 @@ def signaler(etat, detail=""):
 
 
 def arreter(detail=""):
-    """Le bot s'arrête : prévient le serveur avant de quitter (sans
-    attendre plus de quelques secondes)."""
+    """Le bot s'arrête : prévient le serveur avant de quitter (quelques secondes au plus)."""
     global _etat
     with _verrou:
         token = _token

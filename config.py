@@ -11,54 +11,80 @@ SERVEUR_LICENCE = "https://afree-seven.vercel.app"
 # Sous Termux : secondes laissées pour ouvrir Afree avant de démarrer
 DELAI_TERMUX = 10
 
-# Nom du paquet Android d'Afree (ex. "com.exemple.afree").
-# None = détecté automatiquement au démarrage (Afree doit être ouverte).
+# Paquet Android d'Afree (ex. "com.exemple.afree") ; None = détecté au démarrage
 PACKAGE_AFREE = None
 
 # Coordonnées par défaut en % de l'écran (mesurées sur un écran 480x854)
 LIKE_X, LIKE_Y = 92.7, 48.7  # bouton cœur (445, 416)
 
-# Vitesse du bot (en secondes). Trop bas : likes manqués ; trop rapide
-# peut aussi paraître suspect à Afree.
-DUREE_SCROLL_MS = 250      # durée du glissement vers la publication suivante
-PAUSE_APRES_SCROLL = 0.1   # attente que la publication soit bien en place
+# Vitesse du bot en secondes : trop bas, des likes sont manqués
 PAUSE_APRES_LIKE = 0.1     # attente avant de vérifier que le cœur est orange
 ESSAIS_LIKE = 3            # nouveaux clics si le like n'a pas été pris
-# Temps max pendant lequel on revérifie le cœur avant de recliquer
-# (évite de retirer un like qui s'affichait simplement avec du retard)
-CONFIRMATION_MAX = 1.0
+CONFIRMATION_MAX = 1.0     # temps max de revérification du cœur avant de recliquer
 
-# Nombre de publications déjà likées d'affilée avant de relancer Afree
-MAX_DEJA_LIKEES = 10
+# ---- Comportement humain : chaque (min, max) est tiré au hasard à chaque fois ----
+
+# Scroll : positions de départ et d'arrivée du pouce, en % de l'écran
+SCROLL_X = (35, 65)
+SCROLL_DEBUT_Y = (72, 85)
+SCROLL_FIN_Y = (22, 35)
+
+# Humeurs : le rythme change tout seul, au hasard (détail des réglages à droite)
+HUMEURS = {
+    "rapide": {
+        "chance": 50,                # poids de l'humeur au moment d'en choisir une
+        "regard": (0.1, 0.25),       # attente après le scroll (s), surtout courte
+        "scroll_ms": (180, 280),     # durée du glissement du pouce (ms)
+        "decalage_clic": 1.0,        # écart max du clic autour du cœur (% écran)
+        "lecture": 0.02,             # chance de s'attarder sur une publication
+        "duree_lecture": (1, 2.5),   # durée de l'arrêt (s), surtout courte
+    },
+    "normale": {
+        "chance": 35,
+        "regard": (0.15, 0.4),
+        "scroll_ms": (220, 350),
+        "decalage_clic": 0.8,
+        "lecture": 0.05,
+        "duree_lecture": (1.5, 4),
+    },
+    "tranquille": {
+        "chance": 15,
+        "regard": (0.3, 0.8),
+        "scroll_ms": (300, 450),
+        "decalage_clic": 0.6,
+        "lecture": 0.12,
+        "duree_lecture": (2, 6),
+    },
+}
+PUBLICATIONS_PAR_HUMEUR = (15, 150)  # publications avant de changer d'humeur
+
+# Petites pauses, Afree ouverte, après un nombre de likes au hasard
+LIKES_AVANT_PAUSE = (40, 130)
+DUREE_PAUSE = (15, 30)           # durée habituelle (s)
+CHANCE_PAUSE_LONGUE = 0.2        # 20 % des pauses sont plus longues
+DUREE_PAUSE_LONGUE = (60, 120)   # durée d'une pause longue (s)
+
+# Déjà likées d'affilée : seuil au hasard, puis pause Afree fermée ou redémarrage
+MAX_DEJA_LIKEES = (5, 15)
+CHANCE_PAUSE_AFREE_FERMEE = 0.2        # 20 % pause, 80 % redémarrage immédiat
+DUREE_PAUSE_AFREE_FERMEE = (180, 600)  # 3 à 10 min, écran gardé allumé
 
 # Auto-réparation : le bot se remet en marche tout seul
-# Publications d'affilée où le like ne passe pas avant de relancer Afree
-ECHECS_LIKE_AVANT_RELANCE = 2
-# Secondes entre deux tentatives quand Internet ou le téléphone est coupé
-ATTENTE_RECONNEXION = 10
-# Durée max d'une commande ADB (évite que le bot reste figé)
-TIMEOUT_ADB = 30
-# Port fixe ouvert par lancer.sh (adb tcpip) ; rouvert tout seul si le
-# Wi-Fi a été coupé puis reconnecté
-PORT_FIXE_ADB = 5555
-# Téléphone injoignable depuis ce nombre de secondes : notification qui
-# vibre pour rallumer le Débogage sans fil (appli Termux:API), puis rappel
-ALERTE_APRES = 30
-RAPPEL_ALERTE = 300
+ECHECS_LIKE_AVANT_RELANCE = 2  # publications d'affilée sans like avant relance
+ATTENTE_RECONNEXION = 10       # secondes entre deux essais si Internet ou téléphone coupé
+TIMEOUT_ADB = 30               # durée max d'une commande ADB (évite un bot figé)
+PORT_FIXE_ADB = 5555           # port ouvert par lancer.sh, rouvert après une coupure Wi-Fi
+ALERTE_APRES = 30              # secondes injoignable avant la notification qui vibre
+RAPPEL_ALERTE = 300            # secondes entre deux rappels de cette notification
 
-# Affichage dans Termux : False = messages simples pour l'utilisateur
-# (les détails techniques vont dans bot.log) ; True = tout afficher (dev)
+# Affichage Termux : False = messages simples (détails dans bot.log) ; True = tout
 AFFICHAGE_DETAILLE = False
 
-# Téléphones connus. Options possibles par téléphone :
-#   "id"             : identifiant ADB (voir `adb devices`)  — obligatoire
-#   "relancer_apres" : nb de déjà likées d'affilée avant relance (None = jamais)
-#   "debug_coeur"    : True pour sauvegarder la zone du cœur (debug_coeur.png)
-#   "like"           : (x %, y %) si le cœur n'est pas au même endroit
+# Téléphones connus : options "id" (obligatoire), "relancer_apres", "debug_coeur", "like"
 TELEPHONES = {
     "wifi": {
         "id": "adb-320146647528-b8Jcj2._adb-tls-connect._tcp.",
-        "relancer_apres": MAX_DEJA_LIKEES,
+        "relancer_apres": MAX_DEJA_LIKEES,  # (min, max), nombre fixe, ou None = jamais
     },
     # Le téléphone connecté à lui-même depuis Termux (adb tcpip 5555)
     "termux": {
@@ -68,6 +94,6 @@ TELEPHONES = {
     "usb": {
         "id": "R58Y80147VZ",
         "relancer_apres": None,
-        "debug_coeur": True,
+        "debug_coeur": True,  # sauvegarde la zone du cœur dans debug_coeur.png
     },
 }

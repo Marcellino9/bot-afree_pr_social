@@ -7,8 +7,7 @@ SOURCE="$(cd "$(dirname "$0")" && pwd)"
 DEST="$HOME/bot-afree"
 
 echo "=== 1/4 Installation des outils (quelques minutes) ==="
-# upgrade : tout mettre à jour ensemble, sinon adb peut ne plus démarrer
-# (« CANNOT LINK EXECUTABLE » : adb plus récent que la bibliothèque libc++)
+# upgrade complet, sinon adb plus récent que libc++ ne démarre plus (« CANNOT LINK EXECUTABLE »)
 pkg update -y
 pkg upgrade -y -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold"
 pkg install -y python python-pillow android-tools git termux-api

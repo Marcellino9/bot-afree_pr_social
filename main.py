@@ -1,6 +1,7 @@
 """Bot Afree : fait défiler le fil et like les publications non likées via ADB."""
 
 import os
+import random
 import re
 import socket
 import struct
@@ -75,14 +76,16 @@ class Telephone:
         journal(f"Clic à X={x}, Y={y}")
         self.adb("shell", "input", "tap", str(x), str(y))
 
-    def scroller(self, x_pct=50, debut_y_pct=80, fin_y_pct=30,
-                 duree_ms=config.DUREE_SCROLL_MS):
-        """Fait défiler le fil vers la publication suivante."""
-        x, y1 = self._en_pixels(x_pct, debut_y_pct)
-        _, y2 = self._en_pixels(x_pct, fin_y_pct)
-        journal(f"Scroll : ({x}, {y1}) → ({x}, {y2})")
+    def scroller(self, duree_ms):
+        """Fait défiler le fil comme un pouce : position, inclinaison et durée (duree_ms) au hasard."""
+        x_pct = au_hasard(config.SCROLL_X)
+        x1, y1 = self._en_pixels(x_pct, au_hasard(config.SCROLL_DEBUT_Y))
+        x2, y2 = self._en_pixels(x_pct + random.uniform(-4, 4),
+                                 au_hasard(config.SCROLL_FIN_Y))
+        duree_ms = round(au_hasard(duree_ms))
+        journal(f"Scroll : ({x1}, {y1}) → ({x2}, {y2}) en {duree_ms} ms")
         self.adb("shell", "input", "swipe",
-                 str(x), str(y1), str(x), str(y2), str(duree_ms))
+                 str(x1), str(y1), str(x2), str(y2), str(duree_ms))
 
     def capture(self):
         """Retourne une capture de l'écran (image PIL)."""
@@ -95,11 +98,7 @@ class Telephone:
         return Image.open(BytesIO(donnees)).convert("RGB")
 
     def _calibrer_capture_brute(self):
-        """Prépare la capture brute (sans PNG), beaucoup plus rapide.
-
-        Retourne (largeur, hauteur, taille de l'en-tête), ou None si le
-        téléphone ne fournit pas un format exploitable (→ capture PNG).
-        """
+        """Prépare la capture brute, plus rapide : (largeur, hauteur, en-tête), ou None (→ PNG)."""
         try:
             donnees = self.adb("exec-out", "screencap").stdout
         except (subprocess.SubprocessError, OSError):
@@ -115,11 +114,7 @@ class Telephone:
         return None
 
     def capture_zone(self, x_pct, y_pct, rayon_pct):
-        """Retourne seulement la zone autour de (x %, y %) (image PIL).
-
-        Ne transfère que les lignes utiles de l'écran, au lieu d'une
-        capture PNG complète.
-        """
+        """Retourne la zone autour de (x %, y %) en ne transférant que les lignes utiles."""
         if self._brut:
             largeur, hauteur, entete = self._brut
             y1 = max(0, round(hauteur * (y_pct - rayon_pct) / 100))
@@ -182,10 +177,7 @@ def telephone_joignable(device_id):
 
 
 def attendre_telephone(device_id):
-    """Bloque jusqu'à ce que le téléphone réponde de nouveau à ADB.
-
-    Retourne True s'il a fallu se reconnecter.
-    """
+    """Attend que le téléphone réponde à ADB ; True s'il a fallu se reconnecter."""
     if telephone_joignable(device_id):
         return False
     journal(f"Téléphone {device_id} injoignable par ADB : reconnexion")
@@ -196,8 +188,7 @@ def attendre_telephone(device_id):
     alerte_envoyee = False
     while True:
         if time.monotonic() >= prochaine_alerte:
-            # Coupure qui dure : il faut sans doute rallumer le Débogage
-            # sans fil à la main (le bot n'a pas le droit de le faire).
+            # Coupure longue : le Débogage sans fil est à rallumer à la main
             if notifier("Bot Afree en pause",
                         "Rallume le Débogage sans fil (appuie ici)"):
                 journal("Notification « Bot Afree en pause » envoyée")
@@ -208,9 +199,7 @@ def attendre_telephone(device_id):
             if ":" in device_id:  # connecté par le réseau (ex. localhost:5555)
                 executer_adb("disconnect", device_id, check=False)
                 executer_adb("connect", device_id, check=False)
-                # Le port fixe s'est fermé (Wi-Fi coupé) : on passe par le
-                # nouveau port du Débogage sans fil, une fois sur trois
-                # (la recherche du port prend quelques secondes).
+                # Port fixe fermé (Wi-Fi coupé) : nouveau port du Débogage sans fil, 1 essai sur 3
                 if (tentative % 3 == 0 and est_local(device_id)
                         and not telephone_joignable(device_id)):
                     rouvrir_port_fixe(device_id)
@@ -244,11 +233,7 @@ OUVRIR_OPTIONS_DEV = ("am start -a "
 
 
 def _termux_api(*commande):
-    """Lance une commande Termux:API ; False si l'appli n'est pas là.
-
-    Durée max : sans l'appli Termux:API, ces commandes peuvent rester
-    bloquées.
-    """
+    """Lance une commande Termux:API (avec durée max) ; False si l'appli n'est pas là."""
     if not EST_TERMUX:
         return False
     try:
@@ -259,8 +244,7 @@ def _termux_api(*commande):
 
 
 def notifier(titre, texte):
-    """Notification qui vibre et sonne ; appuyer dessus ouvre les options
-    pour les développeurs. Nécessite l'appli Termux:API."""
+    """Notification qui vibre ; appuyer dessus ouvre les options développeurs (Termux:API)."""
     return _termux_api(
         "termux-notification", "--id", ID_NOTIFICATION,
         "--title", titre, "--content", texte,
@@ -278,11 +262,7 @@ def est_local(device_id):
 
 
 def ports_debogage_sans_fil():
-    """Ports possibles du Débogage sans fil sur ce téléphone.
-
-    Ce port change à chaque fois que le Wi-Fi se reconnecte. On le cherche
-    d'abord via mDNS (annonce d'ADB), sinon en testant les ports ouverts.
-    """
+    """Ports possibles du Débogage sans fil (changent avec le Wi-Fi) : mDNS, sinon ports ouverts."""
     ports = []
     try:
         sortie = executer_adb("mdns", "services", text=True,
@@ -299,8 +279,7 @@ def ports_debogage_sans_fil():
 
 
 def ports_locaux_ouverts(debut=30000, fin=65535):
-    """Ports TCP ouverts sur le téléphone (le Débogage sans fil est dans
-    cette plage). Quelques secondes : un port fermé répond tout de suite."""
+    """Ports TCP ouverts sur le téléphone, plage où se trouve le Débogage sans fil."""
     def ouvert(port):
         with socket.socket() as s:
             s.settimeout(0.2)
@@ -312,9 +291,7 @@ def ports_locaux_ouverts(debut=30000, fin=65535):
 
 
 def rouvrir_port_fixe(device_id):
-    """Se connecte au nouveau port du Débogage sans fil puis rouvre le port
-    fixe (adb tcpip), comme lancer.sh au démarrage. Le téléphone est déjà
-    associé : pas besoin de code."""
+    """Se connecte au nouveau port du Débogage sans fil puis rouvre le port fixe (adb tcpip)."""
     for port in ports_debogage_sans_fil():
         adresse = f"localhost:{port}"
         executer_adb("connect", adresse, check=False)
@@ -335,8 +312,7 @@ def rouvrir_port_fixe(device_id):
 
 
 def choisir_telephone(argument=None):
-    """Retourne (id ADB, options) à partir d'un nom de config.TELEPHONES,
-    d'un identifiant ADB, ou du seul téléphone connecté si aucun argument."""
+    """Retourne (id ADB, options) : nom de config.TELEPHONES, id ADB, ou seul téléphone connecté."""
     if argument is None:
         connectes = appareils_connectes()
         if len(connectes) != 1:
@@ -358,11 +334,56 @@ def choisir_telephone(argument=None):
 RAYON_COEUR = 2.5  # demi-taille de la zone analysée autour du cœur, en %
 
 
-def detecter_like(zone, seuil=20, debug_path=None):
-    """Retourne True si le cœur est orange (publication déjà likée).
+def au_hasard(bornes):
+    """Valeur au hasard entre (min, max), toutes aussi probables."""
+    return random.uniform(*bornes)
 
-    zone : image de la zone du cœur (Telephone.capture_zone).
-    """
+
+def court_le_plus_souvent(bornes):
+    """Valeur entre (min, max), surtout proche du min, comme un temps de réaction humain."""
+    mini, maxi = bornes
+    return mini + (maxi - mini) * random.random() ** 2
+
+
+def entier_au_hasard(bornes):
+    """Entier entre (min, max) inclus ; un nombre seul est gardé tel quel."""
+    if isinstance(bornes, int):
+        return bornes
+    return random.randint(*bornes)
+
+
+class Humeur:
+    """Rythme du moment (config.HUMEURS), qui change après un nombre de publications au hasard."""
+
+    def __init__(self):
+        self.nom, self.reglages, self.restantes = None, None, 0
+
+    def publication_suivante(self):
+        """À appeler à chaque publication ; change d'humeur si c'est l'heure."""
+        if self.restantes <= 0:
+            noms = list(config.HUMEURS)
+            poids = [config.HUMEURS[n]["chance"] for n in noms]
+            self.nom = random.choices(noms, weights=poids)[0]
+            self.reglages = config.HUMEURS[self.nom]
+            self.restantes = entier_au_hasard(config.PUBLICATIONS_PAR_HUMEUR)
+            journal(f"Humeur : {self.nom} pour {self.restantes} publications")
+        self.restantes -= 1
+        return self.reglages
+
+
+def petite_pause():
+    """Pause avec Afree ouverte : le plus souvent courte, parfois longue."""
+    if random.random() < config.CHANCE_PAUSE_LONGUE:
+        duree = au_hasard(config.DUREE_PAUSE_LONGUE)
+    else:
+        duree = au_hasard(config.DUREE_PAUSE)
+    journal(f"Petite pause de {duree:.0f} s")
+    info(f"☕ Petite pause de {duree:.0f} s")
+    time.sleep(duree)
+
+
+def detecter_like(zone, seuil=20, debug_path=None):
+    """Retourne True si le cœur est orange dans l'image zone (publication déjà likée)."""
     if debug_path:
         zone.save(debug_path)
 
@@ -378,11 +399,7 @@ def detecter_like(zone, seuil=20, debug_path=None):
 
 
 def confirmer_like(tel, x_pct, y_pct):
-    """Après un clic : True dès que le cœur est orange.
-
-    Revérifie jusqu'à config.CONFIRMATION_MAX secondes, pour ne pas
-    recliquer (et retirer le like) si le cœur change avec du retard.
-    """
+    """Après un clic : True dès que le cœur est orange, revérifié jusqu'à CONFIRMATION_MAX s."""
     time.sleep(config.PAUSE_APRES_LIKE)
     limite = time.monotonic() + config.CONFIRMATION_MAX
     while True:
@@ -392,14 +409,13 @@ def confirmer_like(tel, x_pct, y_pct):
             return False
 
 
-def liker(tel, x_pct, y_pct):
-    """Clique sur le cœur et vérifie ; retourne True si le like est pris.
-
-    Le tap peut être perdu si la publication bougeait encore : on réessaie
-    config.ESSAIS_LIKE fois.
-    """
+def liker(tel, x_pct, y_pct, decalage=0):
+    """Clique sur le cœur (décalé au hasard de decalage %), réessaie ; True si le like est pris."""
+    d = decalage
     for essai in range(1 + config.ESSAIS_LIKE):
-        tel.cliquer(x_pct, y_pct)
+        # Jamais deux fois exactement au même pixel
+        tel.cliquer(x_pct + random.uniform(-d, d),
+                    y_pct + random.uniform(-d, d))
         if confirmer_like(tel, x_pct, y_pct):
             return True
         journal(f"Like non pris en compte (essai {essai + 1})")
@@ -417,12 +433,7 @@ def ouvrir_afree(tel, package, message_pret="✅ Afree est prête"):
 
 
 def relancer_afree(tel, package, raison="🔄 Afree redémarre..."):
-    """Ferme puis rouvre Afree via ADB.
-
-    Indépendant de la barre de navigation (3 boutons ou gestes) et du
-    fabricant : aucun clic sur l'interface du système.
-    raison : phrase affichée à l'utilisateur avant la relance.
-    """
+    """Ferme puis rouvre Afree via ADB, sans cliquer sur l'interface ; affiche raison avant."""
     journal(f"Relance de {package}")
     info(raison)
     suivi.signaler("pause", "Afree redémarre")
@@ -441,15 +452,52 @@ def retablir_afree(tel, package, raison="🔄 Afree redémarre..."):
                 "(renseigner PACKAGE_AFREE dans config.py)")
 
 
+def pause_afree_fermee(tel, package):
+    """Ferme Afree, attend 3 à 10 min en gardant l'écran allumé, puis la rouvre."""
+    duree = au_hasard(config.DUREE_PAUSE_AFREE_FERMEE)
+    reprise = time.strftime("%H:%M", time.localtime(time.time() + duree))
+    journal(f"Pause de {duree:.0f} s, Afree fermée")
+    info(f"☕ Pause de {duree / 60:.0f} min (Afree fermée), "
+         f"reprise vers {reprise}")
+    suivi.signaler("pause", f"pause de {duree / 60:.0f} min")
+    tel.adb("shell", "am", "force-stop", package)
+
+    # Mise en veille de l'écran allongée le temps de la pause (marche sur batterie), puis remise
+    reglage = ("system", "screen_off_timeout")
+    avant = None
+    try:
+        avant = tel.adb("shell", "settings", "get", *reglage,
+                        text=True).stdout.strip()
+        tel.adb("shell", "settings", "put", *reglage,
+                str(round((duree + 120) * 1000)))
+    except ERREURS_ADB as e:
+        journal(f"Écran non gardé allumé : {e}")
+    try:
+        time.sleep(duree)
+    finally:
+        if avant is not None:
+            if not avant.isdigit():  # valeur illisible : 1 min par défaut
+                avant = "60000"
+            try:
+                tel.adb("shell", "settings", "put", *reglage, avant)
+            except ERREURS_ADB as e:
+                journal(f"Réglage de l'écran non remis : {e}")
+    ouvrir_afree(tel, package, "✅ Afree est prête, le bot reprend")
+
+
+def fil_deja_like(tel, package):
+    """Trop de publications déjà likées : pause Afree fermée ou redémarrage, au hasard."""
+    if random.random() < config.CHANCE_PAUSE_AFREE_FERMEE:
+        pause_afree_fermee(tel, package)
+    else:
+        relancer_afree(tel, package,
+                       "🔄 Que des publications déjà likées : Afree "
+                       "redémarre pour en charger de nouvelles...")
+
+
 def lancer(device_id, relancer_apres=None, debug_coeur=False,
            like=(config.LIKE_X, config.LIKE_Y)):
-    """Boucle principale : scroll, détection du like, clic si besoin.
-
-    relancer_apres : nombre de publications déjà likées d'affilée avant de
-                     relancer Afree (None = jamais).
-    debug_coeur    : sauvegarde la zone du cœur dans debug_coeur.png.
-    like           : position (x %, y %) du bouton cœur.
-    """
+    """Boucle principale : scroll, détection du like, clic (options : voir config.TELEPHONES)."""
     like_x, like_y = like
     abonnement = licence.Licence.demarrer()
     suivi.demarrer(abonnement.token)
@@ -496,6 +544,10 @@ def lancer(device_id, relancer_apres=None, debug_coeur=False,
 
     deja_likees = 0  # d'affilée
     echecs_like = 0  # publications d'affilée où le like n'a pas pris
+    humeur = Humeur()
+    likes_avant_pause = entier_au_hasard(config.LIKES_AVANT_PAUSE)
+    seuil_deja_likees = entier_au_hasard(relancer_apres) if relancer_apres \
+        else None
     suivi.signaler("marche")
     try:
         while True:
@@ -504,28 +556,37 @@ def lancer(device_id, relancer_apres=None, debug_coeur=False,
                 break
             try:
                 debut = time.monotonic()
-                tel.scroller()
-                time.sleep(config.PAUSE_APRES_SCROLL)
+                rythme = humeur.publication_suivante()
+                tel.scroller(rythme["scroll_ms"])
+                time.sleep(court_le_plus_souvent(rythme["regard"]))
+                if random.random() < rythme["lecture"]:
+                    # On s'attarde sur cette publication
+                    lecture = court_le_plus_souvent(rythme["duree_lecture"])
+                    journal(f"Lecture de la publication ({lecture:.1f} s)")
+                    time.sleep(lecture)
                 debug_path = "debug_coeur.png" if debug_coeur else None
 
                 if detecter_like(tel.capture_zone(like_x, like_y, RAYON_COEUR),
                                  debug_path=debug_path):
                     deja_likees += 1
-                    journal(f"Déjà likée ({deja_likees} d'affilée)")
+                    journal(f"Déjà likée ({deja_likees} d'affilée, "
+                            f"seuil {seuil_deja_likees})")
                     affichage.publication("☑️  Déjà likée")
-                    if relancer_apres and deja_likees >= relancer_apres:
-                        relancer_afree(tel, package,
-                                       "🔄 Que des publications déjà likées : "
-                                       "Afree redémarre pour en charger de "
-                                       "nouvelles...")
+                    if seuil_deja_likees and deja_likees >= seuil_deja_likees:
+                        fil_deja_like(tel, package)
                         deja_likees = 0
-                elif liker(tel, like_x, like_y):
+                        seuil_deja_likees = entier_au_hasard(relancer_apres)
+                elif liker(tel, like_x, like_y, rythme["decalage_clic"]):
                     affichage.ajouter_like()
                     deja_likees = 0
                     echecs_like = 0
+                    likes_avant_pause -= 1
+                    if likes_avant_pause <= 0:
+                        petite_pause()
+                        likes_avant_pause = entier_au_hasard(
+                            config.LIKES_AVANT_PAUSE)
                 else:
-                    # Afree est sans doute bloquée (pas d'Internet, écran
-                    # d'erreur, fenêtre surgissante...) : on la relance.
+                    # Afree sans doute bloquée (pas d'Internet, fenêtre surgissante...) : on la relance
                     echecs_like += 1
                     journal(f"Like impossible ({echecs_like} publication(s)"
                             " d'affilée)")
@@ -562,10 +623,7 @@ def arreter_bot(raison=""):
 
 
 def lancer_sans_arret(device_id, **options):
-    """Lance le bot et le redémarre tout seul après une erreur imprévue.
-
-    S'arrête seulement sur Ctrl+C ou si l'abonnement n'est plus valide.
-    """
+    """Lance le bot et le relance après une erreur imprévue, sauf Ctrl+C ou abonnement fini."""
     while True:
         try:
             lancer(device_id, **options)
@@ -586,9 +644,7 @@ def lancer_sans_arret(device_id, **options):
 
 
 if __name__ == "__main__":
-    # python main.py            → le seul téléphone connecté
-    # python main.py wifi       → un téléphone de config.TELEPHONES
-    # python main.py <id ADB>   → n'importe quel téléphone
+    # python main.py [nom de config.TELEPHONES | id ADB] ; sans argument : le seul connecté
     device_id, options = choisir_telephone(sys.argv[1] if len(sys.argv) > 1
                                            else None)
     lancer_sans_arret(device_id, **options)

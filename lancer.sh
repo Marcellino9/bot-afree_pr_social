@@ -5,10 +5,7 @@
 cd "$(dirname "$(readlink -f "$0")")" || exit 1
 ADRESSE="localhost:5555"
 
-# Mise à jour automatique si le bot a été installé avec « git clone ».
-# Pas de « git pull » : chaque distribution recrée l'historique de dona-kely
-# (push -f), le pull échouerait toujours. On prend la version publiée telle
-# quelle (le token est hors du dossier, dans ~/.bot_afree_token).
+# Mise à jour auto (installé par git clone) : fetch + reset, car dona-kely est recréé à chaque push -f
 if [ -d .git ]; then
     if git fetch -q origin main 2>/dev/null \
             && git reset -q --hard FETCH_HEAD 2>/dev/null; then

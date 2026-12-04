@@ -80,11 +80,7 @@ class Licence:
 
     @classmethod
     def demarrer(cls):
-        """Vérifie l'abonnement au lancement ; demande le token si besoin.
-
-        Sans Internet (ou serveur indisponible), attend au lieu de quitter.
-        Arrête le programme (SystemExit) si aucun token valide n'est fourni.
-        """
+        """Vérifie l'abonnement au lancement (attend Internet) ; SystemExit sans token valide."""
         if "TON-PROJET" in config.SERVEUR_LICENCE:
             raise SystemExit("Renseigne SERVEUR_LICENCE dans config.py.")
 
@@ -126,10 +122,7 @@ class Licence:
                          "Contacte l'administrateur.")
 
     def encore_valide(self):
-        """À appeler dans la boucle : revérifie toutes les heures.
-
-        Serveur injoignable : on continue et on réessaie plus tard.
-        """
+        """À appeler dans la boucle : revérifie toutes les heures (serveur injoignable : on continue)."""
         if time.monotonic() < self.prochaine_verif:
             return True
         try:
