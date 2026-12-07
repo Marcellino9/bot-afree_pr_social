@@ -706,16 +706,18 @@ def vignettes_capture(image):
     """Vignettes entières visibles sur la capture de ZONE_LISTE_VIDEOS, de haut en bas :
     [(empreinte, boîte en % de l'écran)]. L'empreinte reconnaît une vignette déjà ouverte."""
     largeur, hauteur = image.size
-    points = image.resize((COLONNES_LISTE, hauteur), Image.NEAREST).load()
+    points = image.resize((COLONNES_LISTE, hauteur), Image.NEAREST)
     pas = largeur / COLONNES_LISTE
     fond_x = int(largeur * 0.03 / pas)                       # dans la marge gauche
-    colonnes = range(int(largeur * 0.06 / pas), int(largeur * 0.94 / pas))
-    occupees = []
-    for y in range(hauteur):
-        fond = points[fond_x, y]
-        differents = sum(1 for x in colonnes
-                         if sum(abs(c - f) for c, f in zip(points[x, y], fond)) > ECART_FOND)
-        occupees.append(differents >= len(colonnes) * PART_LIGNE_OCCUPEE)
+    gauche, droite = int(largeur * 0.06 / pas), int(largeur * 0.94 / pas)
+    # Tout est calculé par Pillow d'un coup (une boucle Python point par point prend 0,3 s et plus
+    # sur le téléphone) : écart de chaque point au fond de sa ligne, R+V+B (plafonné à 255)
+    fond = points.crop((fond_x, 0, fond_x + 1, hauteur)).resize((droite - gauche, hauteur), Image.NEAREST)
+    r, v, b = ImageChops.difference(points.crop((gauche, 0, droite, hauteur)), fond).split()
+    differents = ImageChops.add(ImageChops.add(r, v), b).point(lambda e: 255 if e > ECART_FOND else 0)
+    # Part des points différents par ligne : moyenne de chaque ligne (0 à 255)
+    parts = differents.resize((1, hauteur), Image.BOX).getdata()
+    occupees = [p >= 255 * PART_LIGNE_OCCUPEE for p in parts]
 
     # Suites de lignes occupées (petits trous tolérés)
     blocs, debut, trou = [], None, 0
@@ -807,6 +809,22 @@ def orange_zone(zone):
                                          round(largeur - marge_x), round(hauteur - marge_y))))
 
 
+CONTRASTE_CROIX = 15  # écart-type (0-255) de la zone de la croix au-delà duquel la croix est affichée
+
+
+def croix_visible(tel):
+    """True si la croix d'une vidéo ouverte est à l'écran (zone unie : autre page, ex. profil du créateur)."""
+    contraste = ImageStat.Stat(tel.capture_zone(config.BOUTON_FERMER_VIDEO).convert("L")).stddev[0]
+    journal(f"Contraste de la croix : {contraste:.1f}")
+    return contraste > CONTRASTE_CROIX
+
+
+def onglets_affiches(xml):
+    """True si l'écran montre les onglets Shorts / Vidéos (et non une page ouverte par-dessus)."""
+    return any(n.get("content-desc", "").strip().lower() in ("shorts", "vidéos", "videos")
+               for n in noeuds_ecran(xml))
+
+
 def enregistrer_ecran(tel, fichier, image=None):
     """Garde ce que le bot voyait (image donnée, sinon capture de l'écran entier) pour comprendre un imprévu."""
     try:
@@ -873,8 +891,18 @@ def traiter_video(tel, vignette, liste, rythme, pauses):
             if resultat == "likee":
                 break
             journal(f"Like non pris en compte (essai {essai + 1})")
+            if not croix_visible(tel):
+                # Le clic a ouvert autre chose : le profil du créateur (mise en page de cette vidéo
+                # différente). Retour à la vidéo, sans recliquer au même endroit.
+                journal("Page de la vidéo quittée (profil du créateur ?) : retour en arrière")
+                tel.adb("shell", "input", "keyevent", "KEYCODE_BACK")
+                fin_retour = time.monotonic() + config.FERMETURE_VIDEO_MAX
+                while time.monotonic() < fin_retour and not croix_visible(tel):
+                    time.sleep(intervalle)
+                page = tel.capture_zone(coeur)
+                break
         if resultat == "refusee":
-            enregistrer_ecran(tel, "debug_video.png")
+            enregistrer_ecran(tel, "debug_video.png")  # la vidéo, pour voir où est son cœur
     decide = time.monotonic() - debut
 
     # Fermeture : la liste revient (zone du cœur comme sur la liste). Si la zone quitte la vidéo
@@ -962,14 +990,16 @@ def parcourir_videos(tel, package, boutons, abonnement, pauses):
         for essai in range(1 + config.RECAPTURES_LISTE):
             if essai:
                 time.sleep(config.ATTENTE_RECAPTURE_LISTE)
+            debut_capture = time.monotonic()
             capture = tel.capture_zone((0, config.ZONE_LISTE_VIDEOS[0], 100, config.ZONE_LISTE_VIDEOS[1]))
+            duree_capture = time.monotonic() - debut_capture
             vignettes = vignettes_capture(capture)
             if vignettes:
                 break
         liste = zone_dans_capture(tel, capture, config.ZONE_LISTE_VIDEOS[0], config.BOUTON_LIKE_VIDEO)
         nouvelles = [v for v in vignettes if not deja_vue(v[0], vues)]
         journal(f"Liste : {len(vignettes)} vignettes, {len(nouvelles)} nouvelles "
-                f"({time.monotonic() - debut:.2f} s)")
+                f"({time.monotonic() - debut:.2f} s, dont capture {duree_capture:.2f} s)")
         xml = None
         if not vignettes:
             enregistrer_ecran(tel, "debug_liste.png", capture)
@@ -980,6 +1010,10 @@ def parcourir_videos(tel, package, boutons, abonnement, pauses):
             journal("Liste des vidéos introuvable")
             if xml and "like" in boutons_page_video(xml, tel.largeur, tel.hauteur):
                 tel.adb("shell", "input", "keyevent", "KEYCODE_BACK")  # vidéo restée ouverte
+            elif xml and not onglets_affiches(xml):
+                journal("Autre page ouverte (profil du créateur ?) : retour en arrière")
+                tel.adb("shell", "input", "keyevent", "KEYCODE_BACK")
+                time.sleep(1)
             elif not xml:
                 # Écran illisible : sans doute une vidéo en lecture restée ouverte, on tente la croix
                 tel.cliquer(*point_dans(config.BOUTON_FERMER_VIDEO, 0.5))
