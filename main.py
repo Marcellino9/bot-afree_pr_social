@@ -12,7 +12,7 @@ import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 
-from PIL import Image
+from PIL import Image, ImageChops, ImageStat
 
 import affichage
 import config
@@ -51,6 +51,7 @@ class Telephone:
         self.largeur, self.hauteur = self._lire_resolution()
         # Capture rapide (format brut) : (largeur, hauteur, taille en-tête)
         self._brut = self._calibrer_capture_brute()
+        self._shell = None  # shell ADB gardé ouvert pour les clics rapides (cliquer_vite)
 
     def adb(self, *args, text=False):
         return executer_adb("-s", self.device_id, *args, text=text)
@@ -76,6 +77,22 @@ class Telephone:
         x, y = self._en_pixels(x_pct, y_pct)
         journal(f"Clic à X={x}, Y={y}")
         self.adb("shell", "input", "tap", str(x), str(y))
+
+    def cliquer_vite(self, x_pct, y_pct):
+        """Clic envoyé à un shell ADB gardé ouvert : le bot n'attend pas qu'il soit fait
+        (les clics restent dans l'ordre). Si ce shell est fermé, clic normal."""
+        x, y = self._en_pixels(x_pct, y_pct)
+        journal(f"Clic rapide à X={x}, Y={y}")
+        try:
+            if self._shell is None or self._shell.poll() is not None:
+                self._shell = subprocess.Popen(
+                    [config.ADB_PATH, "-s", self.device_id, "shell"],
+                    stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            self._shell.stdin.write(f"input tap {x} {y}\n".encode())
+            self._shell.stdin.flush()
+        except (OSError, ValueError):
+            self._shell = None
+            self.adb("shell", "input", "tap", str(x), str(y))
 
     def scroller(self, duree_ms, debut_y=config.SCROLL_DEBUT_Y,
                  fin_y=config.SCROLL_FIN_Y):
@@ -502,8 +519,8 @@ class Pauses:
     def __init__(self):
         self.restants = entier_au_hasard(config.LIKES_AVANT_PAUSE)
 
-    def like_fait(self):
-        affichage.ajouter_like()
+    def like_fait(self, entree="⬇️  Scroll"):
+        affichage.ajouter_like(entree)
         self.restants -= 1
         if self.restants <= 0:
             petite_pause()
@@ -675,31 +692,61 @@ def fil_deja_like(tel, package, bouton_actualiser):
 
 # ---- Onglet Vidéos ----
 
-MIN_VIGNETTE = 0.06  # part de l'écran visible au moins pour toucher une vignette
+# Les vignettes sont repérées sur une capture (environ 0,2 s) et non en lisant l'écran
+# avec uiautomator (2 à 5 s). La marge gauche (avant 4 % de la largeur) est toujours le fond :
+# une ligne qui en diffère sur une bonne part de sa largeur est occupée (image ou texte).
+COLONNES_LISTE = 54        # points testés par ligne (un tous les 20 px sur 1080)
+PART_LIGNE_OCCUPEE = 0.25  # part des points différents du fond pour qu'une ligne soit occupée
+ECART_FOND = 30            # écart de couleur (somme R+V+B) au-delà duquel un point n'est pas le fond
+ECART_EMPREINTE = 6        # écart moyen (0-255) en dessous duquel deux vignettes sont la même
+TROU_MAX = 8               # lignes de fond tolérées dans une vignette (image avec une bande unie)
 
 
-def videos_de_la_liste(xml, largeur, hauteur):
-    """Vidéos visibles de la liste, de haut en bas : [(« titre | auteur », boîte de la vignette en %)]."""
-    videos, vignette, titre = [], None, None
-    for n in noeuds_ecran(xml):
-        b = boite_noeud(n)
-        if not b:
-            continue
-        cliquable = n.get("clickable") == "true"
-        if (cliquable and b[2] - b[0] > largeur * 0.7
-                and any(f.get("class") == "android.widget.ImageView" for f in n)):
-            vignette, titre = b, None  # vignette : image cliquable sur toute la largeur
-        elif (vignette and titre is None and not cliquable and n.get("text")
-              and n.get("class") == "android.widget.TextView"
-              and b[1] >= vignette[3]):  # sous la vignette (sur elle : l'icône ▶)
-            titre = n.get("text")
-        elif vignette and titre is not None and cliquable and " • " in n.get("content-desc", ""):
-            # « auteur • 17 mentions J'aime • 0 commentaires » : seul l'auteur reste (le nombre change)
-            auteur = n.get("content-desc").split(" • ")[0]
-            if vignette[3] - vignette[1] >= hauteur * MIN_VIGNETTE:
-                videos.append((f"{titre} | {auteur}", en_pct(vignette, largeur, hauteur)))
-            vignette = titre = None
-    return videos
+def vignettes_capture(image):
+    """Vignettes entières visibles sur la capture de ZONE_LISTE_VIDEOS, de haut en bas :
+    [(empreinte, boîte en % de l'écran)]. L'empreinte reconnaît une vignette déjà ouverte."""
+    largeur, hauteur = image.size
+    points = image.resize((COLONNES_LISTE, hauteur), Image.NEAREST).load()
+    pas = largeur / COLONNES_LISTE
+    fond_x = int(largeur * 0.03 / pas)                       # dans la marge gauche
+    colonnes = range(int(largeur * 0.06 / pas), int(largeur * 0.94 / pas))
+    occupees = []
+    for y in range(hauteur):
+        fond = points[fond_x, y]
+        differents = sum(1 for x in colonnes
+                         if sum(abs(c - f) for c, f in zip(points[x, y], fond)) > ECART_FOND)
+        occupees.append(differents >= len(colonnes) * PART_LIGNE_OCCUPEE)
+
+    # Suites de lignes occupées (petits trous tolérés)
+    blocs, debut, trou = [], None, 0
+    for y, occupee in enumerate(occupees + [False] * (TROU_MAX + 1)):
+        if occupee:
+            if debut is None:
+                debut = y
+            trou = 0
+        elif debut is not None:
+            trou += 1
+            if trou > TROU_MAX:
+                blocs.append((debut, y - trou + 1))
+                debut, trou = None, 0
+
+    haut_pct, bas_pct = config.ZONE_LISTE_VIDEOS
+    hauteur_ecran_px = hauteur / (bas_pct - haut_pct) * 100
+    vignettes = []
+    mini, maxi = config.HAUTEUR_VIGNETTE
+    for y1, y2 in blocs:
+        if not mini <= (y2 - y1) / hauteur_ecran_px * 100 <= maxi:
+            continue  # texte, vignette coupée (traitée après un défilement) ou vidéo ouverte
+        empreinte = image.crop((0, y1, largeur, y2)).convert("L").resize((32, 16))
+        boite = (6, haut_pct + y1 / hauteur * (bas_pct - haut_pct),
+                 94, haut_pct + y2 / hauteur * (bas_pct - haut_pct))
+        vignettes.append((empreinte, boite))
+    return vignettes
+
+
+def deja_vue(empreinte, vues):
+    """True si l'empreinte ressemble à celle d'une vignette déjà ouverte."""
+    return any(ecart(empreinte, autre) <= ECART_EMPREINTE for autre in vues)
 
 
 def liste_videos_affichee(xml):
@@ -734,106 +781,193 @@ def lire_ecran_essais(tel):
     return None
 
 
-def regarder(rythme):
-    """Temps de regard, parfois plus long (on s'attarde)."""
-    if random.random() < rythme["lecture"]:
-        lecture = court_le_plus_souvent(rythme["duree_lecture"])
-        journal(f"Lecture de la publication ({lecture:.1f} s)")
-        time.sleep(lecture)
-    else:
-        time.sleep(court_le_plus_souvent(rythme["regard"]))
+ECART_IMAGES = 12  # écart moyen (0-255) entre deux captures au-delà duquel l'écran a changé
 
 
-def traiter_video(tel, vignette, rythme, pauses):
-    """Ouvre la vidéo, la like si besoin, la referme : "deja", "likee", "echec" ou "pas_ouverte"."""
-    tel.cliquer(*point_dans(vignette, rythme["part_clic"]))
-    time.sleep(au_hasard(config.ATTENTE_OUVERTURE_VIDEO))
-    xml = lire_ecran_essais(tel)
-    page = boutons_page_video(xml, tel.largeur, tel.hauteur) if xml else {}
-    if "like" not in page:
-        if xml:
-            journal("Vidéo non ouverte : le cœur est introuvable")
-            return "pas_ouverte"
-        journal("Lecture de l'écran impossible : positions de config.py utilisées")
-        page = {"like": config.BOUTON_LIKE_VIDEO, "fermer": config.BOUTON_FERMER_VIDEO}
-    page.setdefault("fermer", config.BOUTON_FERMER_VIDEO)
+def ecart(image_a, image_b):
+    """Écart moyen (0-255) entre deux captures de la même zone."""
+    moyennes = ImageStat.Stat(ImageChops.difference(image_a, image_b)).mean
+    return sum(moyennes) / len(moyennes)
 
-    regarder(rythme)
-    if coeur_orange(tel, page["like"]):
-        resultat = "deja"
-    elif liker(tel, page["like"], rythme["part_clic"]):
-        pauses.like_fait()
-        resultat = "likee"
-    else:
+
+def zone_dans_capture(tel, capture, haut_capture, boite):
+    """Découpe boite (en % de l'écran) dans une capture qui commence à haut_capture (%) :
+    mêmes pixels que tel.capture_zone(boite), sans nouvelle capture."""
+    gauche, haut, droite, bas = boite
+    decalage = round(tel.hauteur * haut_capture / 100)
+    return capture.crop((round(tel.largeur * gauche / 100), round(tel.hauteur * haut / 100) - decalage,
+                         round(tel.largeur * droite / 100), round(tel.hauteur * bas / 100) - decalage))
+
+
+def orange_zone(zone):
+    """% d'orange au centre de la zone du cœur (comme coeur_orange, sans nouvelle capture)."""
+    largeur, hauteur = zone.size
+    marge_x, marge_y = largeur * (1 - PART_ZONE_COEUR) / 2, hauteur * (1 - PART_ZONE_COEUR) / 2
+    return pourcentage_orange(zone.crop((round(marge_x), round(marge_y),
+                                         round(largeur - marge_x), round(hauteur - marge_y))))
+
+
+def traiter_video(tel, vignette, liste, rythme, pauses):
+    """Ouvre la vidéo, la like si besoin, la referme, au rythme des Shorts.
+
+    liste : la zone du cœur telle qu'elle est sur la liste (découpée dans la capture de la liste).
+    Retourne (résultat, liste_revenue) : résultat "deja", "likee", "echec" ou "pas_ouverte",
+    liste_revenue False si le retour à la liste n'a pas été vu (la liste doit être relue).
+    Pas de lecture d'écran (une vidéo en lecture la bloque 15 s) ni d'attente fixe : les clics
+    partent sans attendre (tel.cliquer_vite) et le bot capture la zone du cœur en boucle.
+    """
+    debut = time.monotonic()
+    coeur = config.BOUTON_LIKE_VIDEO
+    tel.cliquer_vite(*point_dans(vignette, rythme["part_clic"]))
+
+    # Ouverture : la zone du cœur quitte la liste. Orange franc = déjà likée, tout de suite ;
+    # sinon on attend deux captures pareilles (fin de l'animation) avant de cliquer,
+    # car un clic sur un cœur pas encore affiché pourrait retirer un like.
+    limite = debut + config.OUVERTURE_VIDEO_MAX
+    precedente, resultat = None, None
+    while time.monotonic() < limite:
+        zone = tel.capture_zone(coeur)
+        if ecart(zone, liste) <= ECART_IMAGES:
+            continue  # encore la liste
+        orange = orange_zone(zone)
+        if orange >= config.ORANGE_AMBIGU[1]:
+            resultat = "deja"
+            break
+        if precedente is not None and ecart(zone, precedente) <= ECART_IMAGES:
+            resultat = "deja" if orange >= config.SEUIL_ORANGE else "a_liker"
+            break
+        precedente = zone
+    ouverte = time.monotonic() - debut
+    if resultat is None:
+        if precedente is None:
+            journal("Vidéo non ouverte : l'écran n'a pas changé")
+            return "pas_ouverte", False
+        journal("La zone du cœur ne se fige pas")
+        resultat = "echec"  # rien n'est cliqué : un clic au hasard pourrait retirer un like
+    elif resultat == "a_liker":
         resultat = "echec"
-    tel.cliquer(*point_dans(page["fermer"], 0.5))
-    time.sleep(au_hasard(config.ATTENTE_FERMETURE_VIDEO))
-    return resultat
+        for essai in range(1 + config.ESSAIS_LIKE):
+            tel.cliquer_vite(*point_dans(coeur, rythme["part_clic"]))
+            fin_essai = time.monotonic() + config.CONFIRMATION_MAX
+            while time.monotonic() < fin_essai:
+                if orange_zone(tel.capture_zone(coeur)) >= config.SEUIL_ORANGE:
+                    resultat = "likee"
+                    break
+            if resultat == "likee":
+                break
+            journal(f"Like non pris en compte (essai {essai + 1})")
+    decide = time.monotonic() - debut
+
+    tel.cliquer_vite(*point_dans(config.BOUTON_FERMER_VIDEO, 0.5))
+    revenue = False
+    limite = time.monotonic() + config.FERMETURE_VIDEO_MAX
+    while time.monotonic() < limite:
+        if ecart(tel.capture_zone(coeur), liste) <= ECART_IMAGES:
+            revenue = True
+            break
+    if not revenue:
+        journal("Retour à la liste non vu : elle sera relue")
+    journal(f"Vidéo traitée en {(time.monotonic() - debut) * 1000:.0f} ms "
+            f"(ouverte à {ouverte * 1000:.0f}, décidée à {decide * 1000:.0f})")
+    if resultat == "likee":
+        pauses.like_fait("🎬 Vidéo")  # après la fermeture : une petite pause se fait sur la liste
+    return resultat, revenue
 
 
 def parcourir_videos(tel, package, boutons, abonnement, pauses):
     """Onglet Vidéos : ouvre les vidéos une à une, like celles qui ne le sont pas, puis revient aux Shorts.
 
+    Une capture par écran de liste repère les vignettes : toutes ses nouvelles vidéos sont traitées
+    à la suite, puis la liste défile. La lecture d'écran (lente) ne sert qu'en cas d'imprévu.
     Retourne "shorts" (de retour sur les Shorts), "relance" (Afree relancée) ou "arret" (abonnement fini).
     """
     info("🎬 Shorts déjà likés : passage à l'onglet Vidéos")
     tel.cliquer(*point_dans(boutons["videos"], config.PART_CLIC_ONGLET))
     time.sleep(au_hasard(config.ATTENTE_ONGLET))
 
-    vues = set()  # « titre | auteur » des vidéos déjà ouvertes
+    vues = []  # empreintes des vignettes déjà ouvertes
     seuil = entier_au_hasard(config.MAX_DEJA_LIKEES_VIDEOS)
-    deja_likees = echecs = sans_nouvelle = 0
-    while deja_likees < seuil:
+    compte = {"deja": 0, "echecs": 0}
+
+    def noter(resultat):
+        """Compte le résultat d'une vidéo ; "relance" si Afree a dû être relancée."""
+        if resultat == "deja":
+            compte["deja"] += 1
+            compte["echecs"] = 0
+            journal(f"Déjà likée ({compte['deja']} d'affilée, seuil {seuil})")
+            affichage.publication("☑️  Déjà likée", "🎬 Vidéo")
+        elif resultat == "likee":
+            compte["deja"] = compte["echecs"] = 0
+        elif attendre_deverrouillage(tel):
+            if package:
+                ouvrir_afree(tel, package, "✅ Écran déverrouillé, le bot reprend")
+            compte["echecs"] = 0
+        else:
+            compte["echecs"] += 1
+            journal(f"Vidéo : like impossible ({compte['echecs']} d'affilée)")
+            affichage.publication(
+                f"⚠️  Afree ne répond pas ({compte['echecs']} sur {config.ECHECS_LIKE_AVANT_RELANCE})",
+                "🎬 Vidéo")
+            if (compte["echecs"] >= config.ECHECS_LIKE_AVANT_RELANCE
+                    or not licence.internet_ok()):
+                retablir_afree(tel, package)  # Afree rouvre sur les Shorts
+                return "relance"
+        return None
+
+    sans_nouvelle = 0
+    while compte["deja"] < seuil:
         if not abonnement.encore_valide():
             return "arret"
-        debut = time.monotonic()
         rythme = humeur_au_hasard()
-        xml = lire_ecran_essais(tel)
-        if xml and liste_videos_affichee(xml):
-            nouvelles = [v for v in videos_de_la_liste(xml, tel.largeur, tel.hauteur)
-                         if v[0] not in vues]
-            if not nouvelles:
-                sans_nouvelle += 1
-                if sans_nouvelle > config.SCROLLS_SANS_NOUVELLE_VIDEO:
-                    journal("Fin de la liste des vidéos")
-                    break
-                tel.scroller(config.SCROLL_LISTE_MS, config.SCROLL_LISTE_DEBUT_Y,
-                             config.SCROLL_LISTE_FIN_Y)
-                time.sleep(court_le_plus_souvent(rythme["regard"]))
-                continue
-            sans_nouvelle = 0
-            cle, vignette = nouvelles[0]
-            vues.add(cle)
-            journal(f"Vidéo : {cle}")
-            resultat = traiter_video(tel, vignette, rythme, pauses)
-        else:
+        debut = time.monotonic()
+        capture = tel.capture_zone((0, config.ZONE_LISTE_VIDEOS[0], 100, config.ZONE_LISTE_VIDEOS[1]))
+        vignettes = vignettes_capture(capture)
+        liste = zone_dans_capture(tel, capture, config.ZONE_LISTE_VIDEOS[0], config.BOUTON_LIKE_VIDEO)
+        nouvelles = [v for v in vignettes if not deja_vue(v[0], vues)]
+        journal(f"Liste : {len(vignettes)} vignettes, {len(nouvelles)} nouvelles "
+                f"({time.monotonic() - debut:.2f} s)")
+        xml = None
+        if not vignettes:
+            # Aucune vignette : fin de liste, vidéo restée ouverte, fenêtre... : lecture de l'écran
+            xml = lire_ecran_essais(tel)
+        if not vignettes and not (xml and liste_videos_affichee(xml)):
             # Ni la liste ni lisible : vidéo restée ouverte, fenêtre surgissante...
             journal("Liste des vidéos introuvable")
             if xml and "like" in boutons_page_video(xml, tel.largeur, tel.hauteur):
                 tel.adb("shell", "input", "keyevent", "KEYCODE_BACK")  # vidéo restée ouverte
-            resultat = "echec"
-
-        if resultat == "deja":
-            deja_likees += 1
-            echecs = 0
-            journal(f"Déjà likée ({deja_likees} d'affilée, seuil {seuil})")
-            affichage.publication("☑️  Déjà likée (Vidéos)")
-        elif resultat == "likee":
-            deja_likees = echecs = 0
-        elif attendre_deverrouillage(tel):
-            if package:
-                ouvrir_afree(tel, package, "✅ Écran déverrouillé, le bot reprend")
-            echecs = 0
-        else:
-            echecs += 1
-            journal(f"Vidéo : like impossible ({echecs} d'affilée)")
-            affichage.publication(
-                f"⚠️  Afree ne répond pas ({echecs} sur {config.ECHECS_LIKE_AVANT_RELANCE})")
-            if (echecs >= config.ECHECS_LIKE_AVANT_RELANCE
-                    or not licence.internet_ok()):
-                retablir_afree(tel, package)  # Afree rouvre sur les Shorts
+            elif not xml:
+                # Écran illisible : sans doute une vidéo en lecture restée ouverte, on tente la croix
+                tel.cliquer(*point_dans(config.BOUTON_FERMER_VIDEO, 0.5))
+                time.sleep(1)
+            if noter("echec") == "relance":
                 return "relance"
-        journal(f"Vidéo traitée en {time.monotonic() - debut:.1f} s")
+            continue
+
+        if not nouvelles:
+            sans_nouvelle += 1
+            if sans_nouvelle > config.SCROLLS_SANS_NOUVELLE_VIDEO:
+                journal("Fin de la liste des vidéos")
+                break
+        else:
+            sans_nouvelle = 0
+        tout_bon = True
+        for empreinte, vignette in nouvelles:
+            if compte["deja"] >= seuil:
+                break
+            if not abonnement.encore_valide():
+                return "arret"
+            vues.append(empreinte)
+            journal(f"Vidéo : vignette de {vignette[1]:.0f} à {vignette[3]:.0f} % de la hauteur")
+            resultat, revenue = traiter_video(tel, vignette, liste, rythme, pauses)
+            if noter(resultat) == "relance":
+                return "relance"
+            if not revenue or resultat not in ("deja", "likee"):
+                tout_bon = False  # la liste a pu bouger : relire l'écran avant de toucher une vignette
+                break
+        if tout_bon and compte["deja"] < seuil:
+            tel.scroller(config.SCROLL_LISTE_MS, config.SCROLL_LISTE_DEBUT_Y,
+                         config.SCROLL_LISTE_FIN_Y)
+            time.sleep(court_le_plus_souvent(rythme["regard"]))
 
     info("↩️  Retour aux Shorts")
     tel.cliquer(*point_dans(boutons["shorts"], config.PART_CLIC_ONGLET))

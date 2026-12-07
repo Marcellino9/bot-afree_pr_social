@@ -75,15 +75,15 @@ def duree_marche():
     return time.monotonic() - _debut
 
 
-def publication(resultat):
-    """Une ligne par publication : « ⬇️  Scroll → résultat »."""
-    info(f"⬇️  Scroll → {resultat}")
+def publication(resultat, entree="⬇️  Scroll"):
+    """Une ligne par publication : « ⬇️  Scroll → résultat » (entree : début de la ligne)."""
+    info(f"{entree} → {resultat}")
 
 
-def ajouter_like():
+def ajouter_like(entree="⬇️  Scroll"):
     global likes
     likes += 1
-    publication(f"❤️  Like n°{likes}")
+    publication(f"❤️  Like n°{likes}", entree)
     if likes % BILAN_TOUS_LES == 0:
         info(f"📊 {pluriel(likes, 'like')} en "
              f"{_duree(time.monotonic() - _debut)}")

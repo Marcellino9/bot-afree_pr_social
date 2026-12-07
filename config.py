@@ -44,29 +44,22 @@ SCROLL_X = (35, 65)
 SCROLL_DEBUT_Y = (72, 85)
 SCROLL_FIN_Y = (22, 35)
 
-# Humeurs : une humeur tirée au hasard à chaque publication (détail des réglages à droite)
+# Humeurs : une humeur tirée au hasard à chaque publication (détail des réglages à droite).
+# Seule « rapide » est gardée ; pour en remettre une autre, ajouter une entrée avec sa chance.
 HUMEURS = {
     "rapide": {
-        "chance": 80,                # poids de l'humeur au moment d'en choisir une
+        "chance": 100,               # poids de l'humeur au moment d'en choisir une
         "regard": (0.1, 0.25),       # attente après le scroll (s), surtout courte
         "scroll_ms": (180, 280),     # durée du glissement du pouce (ms)
         "part_clic": 0.5,            # zone de clic : centre du cœur, part de sa taille
         "lecture": 0.02,             # chance de s'attarder sur une publication
         "duree_lecture": (1, 2.5),   # durée de l'arrêt (s), surtout courte
     },
-    "normale": {
-        "chance": 20,
-        "regard": (0.15, 0.4),
-        "scroll_ms": (220, 350),
-        "part_clic": 0.4,
-        "lecture": 0.05,
-        "duree_lecture": (1.5, 4),
-    },
 }
 
 # Petites pauses, Afree ouverte, après un nombre de likes au hasard
 LIKES_AVANT_PAUSE = (40, 130)
-DUREE_PAUSE = (15, 30)           # durée de la pause (s)
+DUREE_PAUSE = (3, 8)             # durée de la pause (s)
 
 # Déjà likées d'affilée dans les Shorts : seuil au hasard, puis passage par l'onglet Vidéos,
 # puis retour aux Shorts et pause Afree fermée ou actualisation du fil
@@ -78,15 +71,18 @@ PART_CLIC_ACTUALISER = 0.3             # zone de clic : centre du bouton, part d
 
 # Onglet Vidéos : liste de vidéos, chacune ouverte pour la liker puis refermée
 MAX_DEJA_LIKEES_VIDEOS = (10, 15)      # déjà likées d'affilée avant le retour aux Shorts
-BOUTON_LIKE_VIDEO = (19.1, 54.0, 36.2, 58.4)    # pastille du cœur d'une vidéo ouverte : lue à chaque vidéo, sinon celle-ci
-BOUTON_FERMER_VIDEO = (89.8, 5.3, 95.9, 8.1)    # croix en haut à droite, même chose
+BOUTON_LIKE_VIDEO = (19.1, 54.0, 36.2, 58.4)    # pastille du cœur d'une vidéo ouverte (écran 1080x2400)
+BOUTON_FERMER_VIDEO = (89.8, 5.3, 95.9, 8.1)    # croix en haut à droite, même écran
 ATTENTE_ONGLET = (2, 3)                # secondes après un changement d'onglet
-ATTENTE_OUVERTURE_VIDEO = (1.5, 3)     # secondes laissées pour ouvrir une vidéo
-ATTENTE_FERMETURE_VIDEO = (0.8, 1.5)   # secondes après la fermeture d'une vidéo
+OUVERTURE_VIDEO_MAX = 2.0              # secondes max pour voir la vidéo s'ouvrir (le bot n'attend que le nécessaire :
+FERMETURE_VIDEO_MAX = 1.5              # il capture le cœur en boucle) ; secondes max pour voir la liste revenir
 PART_CLIC_ONGLET = 0.4                 # zone de clic : centre de l'onglet, part de sa taille
 SCROLL_LISTE_DEBUT_Y = (70, 78)        # défilement de la liste : plus court que celui des Shorts,
 SCROLL_LISTE_FIN_Y = (45, 52)          # pour ne sauter aucune vidéo
 SCROLL_LISTE_MS = (600, 900)
+ZONE_LISTE_VIDEOS = (5.75, 88.0)       # haut et bas (%) de la liste : capturée pour y repérer les vignettes
+HAUTEUR_VIGNETTE = (21, 30)            # % de l'écran : une vignette entière en fait 23 sur le Redmi
+                                       # (plus petite : coupée ou texte ; plus grande : vidéo ouverte)
 SCROLLS_SANS_NOUVELLE_VIDEO = 3        # défilements sans nouvelle vidéo : fin de la liste, retour aux Shorts
 
 # Auto-réparation : le bot se remet en marche tout seul
