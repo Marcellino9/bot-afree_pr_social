@@ -18,6 +18,8 @@ PACKAGE_AFREE = None
 BOUTON_LIKE = (85.7, 48.2, 96.9, 53.3)        # rond du cœur, mesuré sur un écran 1080x2400
 BOUTON_ACTUALISER = (85.7, 5.8, 95.9, 10.3)   # bouton actualiser, même écran
 NOMS_BOUTON_ACTUALISER = ("réessayer", "retry", "actualiser", "refresh", "recharger", "reload")
+ONGLET_SHORTS = (0.0, 88.1, 33.3, 91.5)       # onglets sous le fil, même écran
+ONGLET_VIDEOS = (33.3, 88.1, 66.7, 91.5)
 ESSAIS_LECTURE_ECRAN = 2   # essais de lecture des positions au démarrage
 
 # Vitesse du bot en secondes : trop bas, des likes sont manqués
@@ -42,10 +44,10 @@ SCROLL_X = (35, 65)
 SCROLL_DEBUT_Y = (72, 85)
 SCROLL_FIN_Y = (22, 35)
 
-# Humeurs : le rythme change tout seul, au hasard (détail des réglages à droite)
+# Humeurs : une humeur tirée au hasard à chaque publication (détail des réglages à droite)
 HUMEURS = {
     "rapide": {
-        "chance": 50,                # poids de l'humeur au moment d'en choisir une
+        "chance": 80,                # poids de l'humeur au moment d'en choisir une
         "regard": (0.1, 0.25),       # attente après le scroll (s), surtout courte
         "scroll_ms": (180, 280),     # durée du glissement du pouce (ms)
         "part_clic": 0.5,            # zone de clic : centre du cœur, part de sa taille
@@ -53,36 +55,39 @@ HUMEURS = {
         "duree_lecture": (1, 2.5),   # durée de l'arrêt (s), surtout courte
     },
     "normale": {
-        "chance": 35,
+        "chance": 20,
         "regard": (0.15, 0.4),
         "scroll_ms": (220, 350),
         "part_clic": 0.4,
         "lecture": 0.05,
         "duree_lecture": (1.5, 4),
     },
-    "tranquille": {
-        "chance": 15,
-        "regard": (0.3, 0.8),
-        "scroll_ms": (300, 450),
-        "part_clic": 0.3,
-        "lecture": 0.12,
-        "duree_lecture": (2, 6),
-    },
 }
-PUBLICATIONS_PAR_HUMEUR = (15, 150)  # publications avant de changer d'humeur
 
 # Petites pauses, Afree ouverte, après un nombre de likes au hasard
 LIKES_AVANT_PAUSE = (40, 130)
-DUREE_PAUSE = (15, 30)           # durée habituelle (s)
-CHANCE_PAUSE_LONGUE = 0.2        # 20 % des pauses sont plus longues
-DUREE_PAUSE_LONGUE = (60, 120)   # durée d'une pause longue (s)
+DUREE_PAUSE = (15, 30)           # durée de la pause (s)
 
-# Déjà likées d'affilée : seuil au hasard, puis pause Afree fermée ou actualisation du fil
+# Déjà likées d'affilée dans les Shorts : seuil au hasard, puis passage par l'onglet Vidéos,
+# puis retour aux Shorts et pause Afree fermée ou actualisation du fil
 MAX_DEJA_LIKEES = (5, 15)
 CHANCE_PAUSE_AFREE_FERMEE = 0.2        # 20 % pause, 80 % actualisation
 DUREE_PAUSE_AFREE_FERMEE = (180, 600)  # 3 à 10 min, écran gardé allumé
 ATTENTE_ACTUALISATION = (2, 4)         # secondes laissées pour charger les nouvelles vidéos
 PART_CLIC_ACTUALISER = 0.3             # zone de clic : centre du bouton, part de sa taille
+
+# Onglet Vidéos : liste de vidéos, chacune ouverte pour la liker puis refermée
+MAX_DEJA_LIKEES_VIDEOS = (10, 15)      # déjà likées d'affilée avant le retour aux Shorts
+BOUTON_LIKE_VIDEO = (19.1, 54.0, 36.2, 58.4)    # pastille du cœur d'une vidéo ouverte : lue à chaque vidéo, sinon celle-ci
+BOUTON_FERMER_VIDEO = (89.8, 5.3, 95.9, 8.1)    # croix en haut à droite, même chose
+ATTENTE_ONGLET = (2, 3)                # secondes après un changement d'onglet
+ATTENTE_OUVERTURE_VIDEO = (1.5, 3)     # secondes laissées pour ouvrir une vidéo
+ATTENTE_FERMETURE_VIDEO = (0.8, 1.5)   # secondes après la fermeture d'une vidéo
+PART_CLIC_ONGLET = 0.4                 # zone de clic : centre de l'onglet, part de sa taille
+SCROLL_LISTE_DEBUT_Y = (70, 78)        # défilement de la liste : plus court que celui des Shorts,
+SCROLL_LISTE_FIN_Y = (45, 52)          # pour ne sauter aucune vidéo
+SCROLL_LISTE_MS = (600, 900)
+SCROLLS_SANS_NOUVELLE_VIDEO = 3        # défilements sans nouvelle vidéo : fin de la liste, retour aux Shorts
 
 # Auto-réparation : le bot se remet en marche tout seul
 ECHECS_LIKE_AVANT_RELANCE = 2  # publications d'affilée sans like avant relance

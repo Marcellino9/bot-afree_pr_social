@@ -77,12 +77,13 @@ class Telephone:
         journal(f"Clic à X={x}, Y={y}")
         self.adb("shell", "input", "tap", str(x), str(y))
 
-    def scroller(self, duree_ms):
-        """Fait défiler le fil comme un pouce : position, inclinaison et durée (duree_ms) au hasard."""
+    def scroller(self, duree_ms, debut_y=config.SCROLL_DEBUT_Y,
+                 fin_y=config.SCROLL_FIN_Y):
+        """Fait défiler comme un pouce, de debut_y à fin_y (%) : position, inclinaison et durée au hasard."""
         x_pct = au_hasard(config.SCROLL_X)
-        x1, y1 = self._en_pixels(x_pct, au_hasard(config.SCROLL_DEBUT_Y))
+        x1, y1 = self._en_pixels(x_pct, au_hasard(debut_y))
         x2, y2 = self._en_pixels(x_pct + random.uniform(-4, 4),
-                                 au_hasard(config.SCROLL_FIN_Y))
+                                 au_hasard(fin_y))
         duree_ms = round(au_hasard(duree_ms))
         journal(f"Scroll : ({x1}, {y1}) → ({x2}, {y2}) en {duree_ms} ms")
         self.adb("shell", "input", "swipe",
@@ -368,40 +369,62 @@ def point_dans(boite, part):
     return random.uniform(gauche, droite), random.uniform(haut, bas)
 
 
-def trouver_boutons(xml, largeur, hauteur):
-    """Cherche le cœur et le bouton actualiser dans la description de l'écran ; boîtes en %."""
+# Description des boutons j'aime et commentaires : « , 46 », précédé de l'icône sur une vidéo ouverte
+RE_COMPTEUR = r"[-]?,\s*[\d\s.,]*[kKmM]?"
+
+
+def noeuds_ecran(xml):
+    """Éléments de la description de l'écran, dans l'ordre du haut vers le bas ([] si illisible)."""
     try:
-        noeuds = list(ET.fromstring(xml).iter("node"))
+        return list(ET.fromstring(xml).iter("node"))
     except ET.ParseError as e:
         journal(f"Description de l'écran illisible : {e}")
-        return {}
+        return []
 
-    def boite(noeud):
-        m = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", noeud.get("bounds", ""))
-        return tuple(int(v) for v in m.groups()) if m else None
 
-    def en_pct(b):
-        return (b[0] / largeur * 100, b[1] / hauteur * 100, b[2] / largeur * 100, b[3] / hauteur * 100)
+def boite_noeud(noeud):
+    """Boîte (gauche, haut, droite, bas) en pixels d'un élément, ou None."""
+    m = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", noeud.get("bounds", ""))
+    return tuple(int(v) for v in m.groups()) if m else None
 
-    cliquables = [(n, boite(n)) for n in noeuds if n.get("clickable") == "true" and boite(n)]
+
+def cliquables(xml):
+    """[(élément, boîte en pixels)] des éléments cliquables de l'écran."""
+    return [(n, boite_noeud(n)) for n in noeuds_ecran(xml)
+            if n.get("clickable") == "true" and boite_noeud(n)]
+
+
+def en_pct(b, largeur, hauteur):
+    return (b[0] / largeur * 100, b[1] / hauteur * 100, b[2] / largeur * 100, b[3] / hauteur * 100)
+
+
+def trouver_boutons(xml, largeur, hauteur):
+    """Cherche le cœur, le bouton actualiser et les onglets dans la description de l'écran ; boîtes en %."""
+    boutons = cliquables(xml)
     trouves = {}
 
     # Cœur : le plus haut des boutons « , nombre » de la colonne de droite (commentaires = le suivant)
-    coeurs = [b for n, b in cliquables
-              if re.fullmatch(r",\s*[\d\s.,]*[kKmM]?", n.get("content-desc", ""))
+    coeurs = [b for n, b in boutons
+              if re.fullmatch(RE_COMPTEUR, n.get("content-desc", ""))
               and b[0] > largeur * 0.7]
     if coeurs:
         x1, y1, x2, _ = min(coeurs, key=lambda b: b[1])
-        trouves["like"] = en_pct((x1, y1, x2, y1 + (x2 - x1)))  # le rond, sans le compteur dessous
+        trouves["like"] = en_pct((x1, y1, x2, y1 + (x2 - x1)), largeur, hauteur)  # le rond, sans le compteur
 
     # Actualiser : par son nom, sinon le bouton du coin en haut à droite
     noms = config.NOMS_BOUTON_ACTUALISER
-    actualiser = [b for n, b in cliquables if n.get("content-desc", "").strip().lower() in noms]
+    actualiser = [b for n, b in boutons if n.get("content-desc", "").strip().lower() in noms]
     if not actualiser:
-        actualiser = [b for n, b in cliquables if n.get("class") == "android.widget.Button"
+        actualiser = [b for n, b in boutons if n.get("class") == "android.widget.Button"
                       and b[0] > largeur * 0.7 and b[3] < hauteur * 0.2]
     if actualiser:
-        trouves["actualiser"] = en_pct(min(actualiser, key=lambda b: b[1]))
+        trouves["actualiser"] = en_pct(min(actualiser, key=lambda b: b[1]), largeur, hauteur)
+
+    # Onglets Shorts et Vidéos, sous le fil
+    for cle, noms_onglet in (("shorts", ("shorts",)), ("videos", ("vidéos", "videos"))):
+        onglets = [b for n, b in boutons if n.get("content-desc", "").strip().lower() in noms_onglet]
+        if onglets:
+            trouves[cle] = en_pct(onglets[0], largeur, hauteur)
     return trouves
 
 
@@ -456,34 +479,35 @@ def entier_au_hasard(bornes):
     return random.randint(*bornes)
 
 
-class Humeur:
-    """Rythme du moment (config.HUMEURS), qui change après un nombre de publications au hasard."""
-
-    def __init__(self):
-        self.nom, self.reglages, self.restantes = None, None, 0
-
-    def publication_suivante(self):
-        """À appeler à chaque publication ; change d'humeur si c'est l'heure."""
-        if self.restantes <= 0:
-            noms = list(config.HUMEURS)
-            poids = [config.HUMEURS[n]["chance"] for n in noms]
-            self.nom = random.choices(noms, weights=poids)[0]
-            self.reglages = config.HUMEURS[self.nom]
-            self.restantes = entier_au_hasard(config.PUBLICATIONS_PAR_HUMEUR)
-            journal(f"Humeur : {self.nom} pour {self.restantes} publications")
-        self.restantes -= 1
-        return self.reglages
+def humeur_au_hasard():
+    """Rythme de cette publication : une humeur de config.HUMEURS, tirée selon sa chance."""
+    noms = list(config.HUMEURS)
+    poids = [config.HUMEURS[n]["chance"] for n in noms]
+    nom = random.choices(noms, weights=poids)[0]
+    journal(f"Humeur : {nom}")
+    return config.HUMEURS[nom]
 
 
 def petite_pause():
-    """Pause avec Afree ouverte : le plus souvent courte, parfois longue."""
-    if random.random() < config.CHANCE_PAUSE_LONGUE:
-        duree = au_hasard(config.DUREE_PAUSE_LONGUE)
-    else:
-        duree = au_hasard(config.DUREE_PAUSE)
+    """Pause avec Afree ouverte, de DUREE_PAUSE secondes."""
+    duree = au_hasard(config.DUREE_PAUSE)
     journal(f"Petite pause de {duree:.0f} s")
     info(f"☕ Petite pause de {duree:.0f} s")
     time.sleep(duree)
+
+
+class Pauses:
+    """Compte les likes (Shorts et Vidéos) et fait une petite pause tous les LIKES_AVANT_PAUSE."""
+
+    def __init__(self):
+        self.restants = entier_au_hasard(config.LIKES_AVANT_PAUSE)
+
+    def like_fait(self):
+        affichage.ajouter_like()
+        self.restants -= 1
+        if self.restants <= 0:
+            petite_pause()
+            self.restants = entier_au_hasard(config.LIKES_AVANT_PAUSE)
 
 
 def pourcentage_orange(zone, debug_path=None):
@@ -649,6 +673,174 @@ def fil_deja_like(tel, package, bouton_actualiser):
         actualiser_fil(tel, bouton_actualiser)
 
 
+# ---- Onglet Vidéos ----
+
+MIN_VIGNETTE = 0.06  # part de l'écran visible au moins pour toucher une vignette
+
+
+def videos_de_la_liste(xml, largeur, hauteur):
+    """Vidéos visibles de la liste, de haut en bas : [(« titre | auteur », boîte de la vignette en %)]."""
+    videos, vignette, titre = [], None, None
+    for n in noeuds_ecran(xml):
+        b = boite_noeud(n)
+        if not b:
+            continue
+        cliquable = n.get("clickable") == "true"
+        if (cliquable and b[2] - b[0] > largeur * 0.7
+                and any(f.get("class") == "android.widget.ImageView" for f in n)):
+            vignette, titre = b, None  # vignette : image cliquable sur toute la largeur
+        elif (vignette and titre is None and not cliquable and n.get("text")
+              and n.get("class") == "android.widget.TextView"
+              and b[1] >= vignette[3]):  # sous la vignette (sur elle : l'icône ▶)
+            titre = n.get("text")
+        elif vignette and titre is not None and cliquable and " • " in n.get("content-desc", ""):
+            # « auteur • 17 mentions J'aime • 0 commentaires » : seul l'auteur reste (le nombre change)
+            auteur = n.get("content-desc").split(" • ")[0]
+            if vignette[3] - vignette[1] >= hauteur * MIN_VIGNETTE:
+                videos.append((f"{titre} | {auteur}", en_pct(vignette, largeur, hauteur)))
+            vignette = titre = None
+    return videos
+
+
+def liste_videos_affichee(xml):
+    """True si l'écran montre la liste de l'onglet Vidéos (onglet sélectionné)."""
+    return any(n.get("content-desc", "").strip().lower() in ("vidéos", "videos")
+               and n.get("selected") == "true" for n in noeuds_ecran(xml))
+
+
+def boutons_page_video(xml, largeur, hauteur):
+    """Sur une vidéo ouverte : {"like", "fermer"} en % (like absent : ce n'est pas une vidéo ouverte)."""
+    boutons = cliquables(xml)
+    trouves = {}
+    # Cœur : le premier des boutons « , nombre » (commentaires = celui de droite)
+    compteurs = [b for n, b in boutons
+                 if re.fullmatch(RE_COMPTEUR, n.get("content-desc", "")) and b[0] < largeur * 0.7]
+    if compteurs:
+        trouves["like"] = en_pct(min(compteurs, key=lambda b: (b[1], b[0])), largeur, hauteur)
+    fermer = [b for _, b in boutons if b[0] > largeur * 0.85 and b[3] < hauteur * 0.12]
+    if fermer:
+        trouves["fermer"] = en_pct(min(fermer, key=lambda b: b[1]), largeur, hauteur)
+    return trouves
+
+
+def lire_ecran_essais(tel):
+    """Description de l'écran, en réessayant (ESSAIS_LECTURE_ECRAN) ; None si Android n'y arrive pas."""
+    for essai in range(config.ESSAIS_LECTURE_ECRAN):
+        if essai:
+            time.sleep(1)
+        xml = tel.lire_ecran()
+        if xml:
+            return xml
+    return None
+
+
+def regarder(rythme):
+    """Temps de regard, parfois plus long (on s'attarde)."""
+    if random.random() < rythme["lecture"]:
+        lecture = court_le_plus_souvent(rythme["duree_lecture"])
+        journal(f"Lecture de la publication ({lecture:.1f} s)")
+        time.sleep(lecture)
+    else:
+        time.sleep(court_le_plus_souvent(rythme["regard"]))
+
+
+def traiter_video(tel, vignette, rythme, pauses):
+    """Ouvre la vidéo, la like si besoin, la referme : "deja", "likee", "echec" ou "pas_ouverte"."""
+    tel.cliquer(*point_dans(vignette, rythme["part_clic"]))
+    time.sleep(au_hasard(config.ATTENTE_OUVERTURE_VIDEO))
+    xml = lire_ecran_essais(tel)
+    page = boutons_page_video(xml, tel.largeur, tel.hauteur) if xml else {}
+    if "like" not in page:
+        if xml:
+            journal("Vidéo non ouverte : le cœur est introuvable")
+            return "pas_ouverte"
+        journal("Lecture de l'écran impossible : positions de config.py utilisées")
+        page = {"like": config.BOUTON_LIKE_VIDEO, "fermer": config.BOUTON_FERMER_VIDEO}
+    page.setdefault("fermer", config.BOUTON_FERMER_VIDEO)
+
+    regarder(rythme)
+    if coeur_orange(tel, page["like"]):
+        resultat = "deja"
+    elif liker(tel, page["like"], rythme["part_clic"]):
+        pauses.like_fait()
+        resultat = "likee"
+    else:
+        resultat = "echec"
+    tel.cliquer(*point_dans(page["fermer"], 0.5))
+    time.sleep(au_hasard(config.ATTENTE_FERMETURE_VIDEO))
+    return resultat
+
+
+def parcourir_videos(tel, package, boutons, abonnement, pauses):
+    """Onglet Vidéos : ouvre les vidéos une à une, like celles qui ne le sont pas, puis revient aux Shorts.
+
+    Retourne "shorts" (de retour sur les Shorts), "relance" (Afree relancée) ou "arret" (abonnement fini).
+    """
+    info("🎬 Shorts déjà likés : passage à l'onglet Vidéos")
+    tel.cliquer(*point_dans(boutons["videos"], config.PART_CLIC_ONGLET))
+    time.sleep(au_hasard(config.ATTENTE_ONGLET))
+
+    vues = set()  # « titre | auteur » des vidéos déjà ouvertes
+    seuil = entier_au_hasard(config.MAX_DEJA_LIKEES_VIDEOS)
+    deja_likees = echecs = sans_nouvelle = 0
+    while deja_likees < seuil:
+        if not abonnement.encore_valide():
+            return "arret"
+        debut = time.monotonic()
+        rythme = humeur_au_hasard()
+        xml = lire_ecran_essais(tel)
+        if xml and liste_videos_affichee(xml):
+            nouvelles = [v for v in videos_de_la_liste(xml, tel.largeur, tel.hauteur)
+                         if v[0] not in vues]
+            if not nouvelles:
+                sans_nouvelle += 1
+                if sans_nouvelle > config.SCROLLS_SANS_NOUVELLE_VIDEO:
+                    journal("Fin de la liste des vidéos")
+                    break
+                tel.scroller(config.SCROLL_LISTE_MS, config.SCROLL_LISTE_DEBUT_Y,
+                             config.SCROLL_LISTE_FIN_Y)
+                time.sleep(court_le_plus_souvent(rythme["regard"]))
+                continue
+            sans_nouvelle = 0
+            cle, vignette = nouvelles[0]
+            vues.add(cle)
+            journal(f"Vidéo : {cle}")
+            resultat = traiter_video(tel, vignette, rythme, pauses)
+        else:
+            # Ni la liste ni lisible : vidéo restée ouverte, fenêtre surgissante...
+            journal("Liste des vidéos introuvable")
+            if xml and "like" in boutons_page_video(xml, tel.largeur, tel.hauteur):
+                tel.adb("shell", "input", "keyevent", "KEYCODE_BACK")  # vidéo restée ouverte
+            resultat = "echec"
+
+        if resultat == "deja":
+            deja_likees += 1
+            echecs = 0
+            journal(f"Déjà likée ({deja_likees} d'affilée, seuil {seuil})")
+            affichage.publication("☑️  Déjà likée (Vidéos)")
+        elif resultat == "likee":
+            deja_likees = echecs = 0
+        elif attendre_deverrouillage(tel):
+            if package:
+                ouvrir_afree(tel, package, "✅ Écran déverrouillé, le bot reprend")
+            echecs = 0
+        else:
+            echecs += 1
+            journal(f"Vidéo : like impossible ({echecs} d'affilée)")
+            affichage.publication(
+                f"⚠️  Afree ne répond pas ({echecs} sur {config.ECHECS_LIKE_AVANT_RELANCE})")
+            if (echecs >= config.ECHECS_LIKE_AVANT_RELANCE
+                    or not licence.internet_ok()):
+                retablir_afree(tel, package)  # Afree rouvre sur les Shorts
+                return "relance"
+        journal(f"Vidéo traitée en {time.monotonic() - debut:.1f} s")
+
+    info("↩️  Retour aux Shorts")
+    tel.cliquer(*point_dans(boutons["shorts"], config.PART_CLIC_ONGLET))
+    time.sleep(au_hasard(config.ATTENTE_ONGLET))
+    return "shorts"
+
+
 def lancer(device_id, relancer_apres=None, debug_coeur=False,
            like=config.BOUTON_LIKE, actualiser=config.BOUTON_ACTUALISER):
     """Boucle principale : scroll, détection du like, clic (options : voir config.TELEPHONES)."""
@@ -694,15 +886,16 @@ def lancer(device_id, relancer_apres=None, debug_coeur=False,
         info("⚠️  Afree introuvable : le bot ne pourra pas la redémarrer si "
              "elle se bloque.")
 
-    # Positions du cœur et du bouton actualiser, lues dans Afree (config.py en secours)
-    boutons = lire_positions(tel, {"like": like, "actualiser": actualiser})
+    # Positions du cœur, du bouton actualiser et des onglets, lues dans Afree (config.py en secours)
+    boutons = lire_positions(tel, {"like": like, "actualiser": actualiser,
+                                   "shorts": config.ONGLET_SHORTS,
+                                   "videos": config.ONGLET_VIDEOS})
     coeur = boutons["like"]
 
     scroller_avant = False  # False : la publication à l'écran (haut du fil) n'a pas encore été vue
     deja_likees = 0  # d'affilée
     echecs_like = 0  # publications d'affilée où le like n'a pas pris
-    humeur = Humeur()
-    likes_avant_pause = entier_au_hasard(config.LIKES_AVANT_PAUSE)
+    pauses = Pauses()
     seuil_deja_likees = entier_au_hasard(relancer_apres) if relancer_apres \
         else None
     suivi.signaler("marche")
@@ -713,7 +906,7 @@ def lancer(device_id, relancer_apres=None, debug_coeur=False,
                 break
             try:
                 debut = time.monotonic()
-                rythme = humeur.publication_suivante()
+                rythme = humeur_au_hasard()
                 if scroller_avant:
                     tel.scroller(rythme["scroll_ms"])
                 scroller_avant = True
@@ -731,19 +924,18 @@ def lancer(device_id, relancer_apres=None, debug_coeur=False,
                             f"seuil {seuil_deja_likees})")
                     affichage.publication("☑️  Déjà likée")
                     if seuil_deja_likees and deja_likees >= seuil_deja_likees:
-                        fil_deja_like(tel, package, boutons["actualiser"])
+                        # Onglet Vidéos, puis retour aux Shorts : actualisation ou pause Afree fermée
+                        if parcourir_videos(tel, package, boutons, abonnement,
+                                            pauses) == "shorts":
+                            fil_deja_like(tel, package, boutons["actualiser"])
                         scroller_avant = False
                         deja_likees = 0
+                        echecs_like = 0
                         seuil_deja_likees = entier_au_hasard(relancer_apres)
                 elif liker(tel, coeur, rythme["part_clic"]):
-                    affichage.ajouter_like()
+                    pauses.like_fait()
                     deja_likees = 0
                     echecs_like = 0
-                    likes_avant_pause -= 1
-                    if likes_avant_pause <= 0:
-                        petite_pause()
-                        likes_avant_pause = entier_au_hasard(
-                            config.LIKES_AVANT_PAUSE)
                 elif attendre_deverrouillage(tel):
                     # Like raté car l'écran était verrouillé : Afree ramenée devant, même publication revue
                     if package:
