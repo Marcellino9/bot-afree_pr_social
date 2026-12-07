@@ -75,18 +75,27 @@ BOUTON_LIKE_VIDEO = (19.1, 54.0, 36.2, 58.4)    # pastille du cœur d'une vidéo
 BOUTON_FERMER_VIDEO = (89.8, 5.3, 95.9, 8.1)    # croix en haut à droite, même écran
 ATTENTE_ONGLET = (2, 3)                # secondes après un changement d'onglet
 OUVERTURE_VIDEO_MAX = 2.0              # secondes max pour voir la vidéo s'ouvrir (le bot n'attend que le nécessaire :
-FERMETURE_VIDEO_MAX = 1.5              # il capture le cœur en boucle) ; secondes max pour voir la liste revenir
+FERMETURE_VIDEO_MAX = 3.0              # il capture le cœur en boucle) ; secondes max pour voir la liste revenir
+INTERVALLE_CAPTURE_VIDEO = 0.15        # secondes entre deux captures du cœur (soulage le téléphone)
+ESSAIS_LIKE_VIDEO = 2                  # nouveaux clics si le like n'est pas pris (au-delà : vidéo suivante)
+CONFIRMATION_LIKE_VIDEO = 1.5          # secondes laissées à chaque clic pour voir le cœur orange
+REFUS_LIKE_AVANT_RELANCE = 5           # likes refusés d'affilée avant de relancer Afree
+BLOCAGES_AVANT_RELANCE = 3             # vidéo non ouverte, liste introuvable... d'affilée avant de relancer Afree
+ATTENTE_VIDEO_NON_OUVERTE = 1.0        # secondes avant de relire la liste si une vidéo ne s'ouvre pas
+RECAPTURES_LISTE = 3                   # nouvelles captures de la liste si aucune vignette (images en chargement)
+ATTENTE_RECAPTURE_LISTE = 0.5          # secondes entre ces captures
 PART_CLIC_ONGLET = 0.4                 # zone de clic : centre de l'onglet, part de sa taille
-SCROLL_LISTE_DEBUT_Y = (70, 78)        # défilement de la liste : plus court que celui des Shorts,
-SCROLL_LISTE_FIN_Y = (45, 52)          # pour ne sauter aucune vidéo
-SCROLL_LISTE_MS = (600, 900)
+SCROLL_LISTE_DEBUT_Y = (74, 80)        # défilement de la liste : environ une vidéo (32 % de l'écran)
+SCROLL_LISTE_FIN_Y = (44, 50)
+SCROLL_LISTE_MS = (300, 400)
+ATTENTE_APRES_SCROLL_LISTE = (0.3, 0.5)  # secondes laissées à la liste pour s'arrêter avant la capture
 ZONE_LISTE_VIDEOS = (5.75, 88.0)       # haut et bas (%) de la liste : capturée pour y repérer les vignettes
 HAUTEUR_VIGNETTE = (21, 30)            # % de l'écran : une vignette entière en fait 23 sur le Redmi
                                        # (plus petite : coupée ou texte ; plus grande : vidéo ouverte)
 SCROLLS_SANS_NOUVELLE_VIDEO = 3        # défilements sans nouvelle vidéo : fin de la liste, retour aux Shorts
 
 # Auto-réparation : le bot se remet en marche tout seul
-ECHECS_LIKE_AVANT_RELANCE = 2  # publications d'affilée sans like avant relance
+ECHECS_LIKE_AVANT_RELANCE = 2  # Shorts : publications d'affilée sans like avant relance
 ATTENTE_RECONNEXION = 10       # secondes entre deux essais si Internet ou téléphone coupé
 TIMEOUT_ADB = 30               # durée max d'une commande ADB (évite un bot figé)
 PORT_FIXE_ADB = 5555           # port ouvert par lancer.sh, rouvert après une coupure Wi-Fi
